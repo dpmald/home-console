@@ -360,6 +360,12 @@ select {
   text-decoration: none;
   transition: all 0.14s ease;
 }
+.hearth-dock .material-symbols-outlined {
+  width: 1em;
+  flex: none;
+  overflow: hidden;
+  white-space: nowrap;
+}
 .dock-tab .material-symbols-outlined {
   font-size: 17px !important;
 }
@@ -685,7 +691,7 @@ select {
 }
 .dock-actions::-webkit-scrollbar { display: none; }
 .dock-utilities { flex-shrink: 0; }
-.ambient-dock { border-top-color: var(--border-subtle); margin-top: 12px; padding-top: 12px; }
+.ambient-dock { border-top-color: var(--border-subtle); }
 .dock-more, .dock-phone-label { display: none; }
 
 @media (max-width: 760px), (max-width: 960px) and (max-height: 500px) {
