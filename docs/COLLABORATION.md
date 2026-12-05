@@ -10,7 +10,7 @@ main before starting; check open PRs before overlapping work. Coordinate edits t
 KioskBoard, globals.css, shared types/domain, package files and migrations. Preserve
 other contributors' changes; do not force-push a shared branch.
 
-For test setup, merge checks and context review, follow [Testing Home Console](TESTING.md).
+For open tasks ready to pick up, check the [shared backlog](BACKLOG.md) and update it in your PR. For test setup, merge checks and context review, follow [Testing Home Console](TESTING.md).
 
 For household groceries, read the [cart rules](GROCERY-CONNECTOR-CONTRACT.md),
 [Beta kitchen guide](BETA-DEVELOPMENT.md), local development guide and MCP tool schema.
