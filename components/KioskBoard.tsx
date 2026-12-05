@@ -5182,12 +5182,12 @@ export function KioskBoard({ initial, initialDemo = false, initialWeather, betaU
             {betaKitchenUrl && (
               <>
                 <span className="dock-tab dock-extra"><strong>Beta kitchen</strong></span>
-                <a className="dock-tab dock-extra" href="/beta/groceries" style={{ minHeight: 56 }}>Groceries</a>
-                <a className="dock-tab dock-extra" href={betaKitchenUrl} target="_top" referrerPolicy="no-referrer" style={{ minHeight: 56 }}>← Back to kitchen</a>
+                <a className="dock-tab dock-extra" href="/beta/groceries">Groceries</a>
+                <a className="dock-tab dock-extra" href={betaKitchenUrl} target="_top" referrerPolicy="no-referrer">← Back to kitchen</a>
               </>
             )}
             {betaUrl && (
-              <a className="dock-tab dock-extra" href={betaUrl} target="_top" referrerPolicy="no-referrer" rel="noreferrer" style={{ minHeight: 56 }}>
+              <a className="dock-tab dock-extra" href={betaUrl} target="_top" referrerPolicy="no-referrer" rel="noreferrer">
                 <span className="material-symbols-outlined" aria-hidden="true">science</span>
                 <span>Beta</span>
               </a>
@@ -5234,14 +5234,14 @@ export function KioskBoard({ initial, initialDemo = false, initialWeather, betaU
               title="Kitchen Guide & Manual"
               aria-label="Kitchen Guide & Manual"
               style={{
-                width: 48,
-                height: 48,
+                width: 40,
+                height: 40,
                 padding: 0,
-                borderRadius: 14,
+                borderRadius: 12,
                 color: 'var(--text-secondary)',
               }}
             >
-              <span className="material-symbols-outlined" style={{ fontSize: 20 }}>
+              <span className="material-symbols-outlined" style={{ fontSize: 18 }}>
                 help
               </span>
             </a>
@@ -5257,14 +5257,14 @@ export function KioskBoard({ initial, initialDemo = false, initialWeather, betaU
                 } catch {}
               }}
               style={{
-                width: 48,
-                height: 48,
+                width: 40,
+                height: 40,
                 padding: 0,
-                borderRadius: 14,
+                borderRadius: 12,
                 color: 'var(--text-secondary)',
               }}
             >
-              <span className="material-symbols-outlined" style={{ fontSize: 20 }}>
+              <span className="material-symbols-outlined" style={{ fontSize: 18 }}>
                 power_settings_new
               </span>
             </button>
