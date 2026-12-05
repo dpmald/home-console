@@ -334,8 +334,8 @@ select {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding-top: 12px;
+  gap: 8px;
+  padding-top: 10px;
   border-top: 1px solid var(--border);
   flex-shrink: 0;
 }
@@ -343,27 +343,31 @@ select {
 .dock-tab {
   display: inline-flex;
   align-items: center;
-  gap: 9px;
-  min-height: 48px;
-  padding: 11px 20px;
-  border-radius: 16px;
+  gap: 6px;
+  min-height: 40px;
+  padding: 6px 12px;
+  border-radius: 12px;
   background: var(--surface);
   border: 1px solid var(--border);
   box-shadow: var(--bezel-shadow);
   font-family: var(--font-mono), monospace;
-  font-size: 0.88rem;
+  font-size: 0.76rem;
   font-weight: 700;
   color: var(--text);
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
   text-decoration: none;
   transition: all 0.14s ease;
+}
+.dock-tab .material-symbols-outlined {
+  font-size: 17px !important;
 }
 .dock-tab.active {
   background: var(--terracotta);
   border-color: var(--terracotta);
   color: #ffffff;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.01em;
   box-shadow: 0 4px 12px rgba(232, 90, 54, 0.28);
 }
 
@@ -671,10 +675,17 @@ select {
 .dock-actions, .dock-utilities {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 6px;
 }
-.dock-actions { flex-wrap: wrap; }
-.ambient-dock { border-top-color: var(--border-subtle); margin-top: 18px; padding-top: 18px; }
+.dock-actions {
+  flex-wrap: nowrap;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.dock-actions::-webkit-scrollbar { display: none; }
+.dock-utilities { flex-shrink: 0; }
+.ambient-dock { border-top-color: var(--border-subtle); margin-top: 12px; padding-top: 12px; }
 .dock-more, .dock-phone-label { display: none; }
 
 @media (max-width: 760px), (max-width: 960px) and (max-height: 500px) {
@@ -748,6 +759,7 @@ select {
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 6px;
+    overflow-x: visible;
   }
   .dock-view, .dock-more {
     display: flex;
@@ -768,6 +780,7 @@ select {
     order: 1;
     justify-content: center;
     padding: 7px;
+    white-space: normal;
   }
   .hearth-dock[data-more-open="true"] .dock-utilities {
     display: flex;
