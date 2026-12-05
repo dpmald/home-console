@@ -39,14 +39,14 @@ export function ThemeButton({ theme, onToggle }: { theme: Theme; onToggle: () =>
       title={theme === 'light' ? 'Switch to Dark mode' : 'Switch to Light mode'}
       aria-label={theme === 'light' ? 'Switch to Dark mode' : 'Switch to Light mode'}
       style={{
-        width: 48,
-        height: 48,
+        width: 40,
+        height: 40,
         padding: 0,
-        borderRadius: 14,
+        borderRadius: 12,
         color: 'var(--text-secondary)',
       }}
     >
-      <span className="material-symbols-outlined" style={{ fontSize: 20 }}>
+      <span className="material-symbols-outlined" style={{ fontSize: 18 }}>
         {theme === 'light' ? 'dark_mode' : 'light_mode'}
       </span>
     </button>
