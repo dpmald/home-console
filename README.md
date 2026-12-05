@@ -6,7 +6,7 @@ On iPhone, open the family kitchen in Safari and use **Share → Add to Home Scr
 
 The [Beta kitchen](docs/BETA-DEVELOPMENT.md) runs the shared board and experimental grocery list against its own database. The family display links to Beta.
 
-See [testing and PR checks](docs/TESTING.md) for unit, database and browser coverage. For the grocery connector, see the [implementation plan](docs/GROCERY-FLOW-PLAN.md) and [local development guide](docs/LOCAL-DEVELOPMENT.md).
+See the [shared backlog](docs/BACKLOG.md) for open tasks, and [testing and PR checks](docs/TESTING.md) for unit, database and browser coverage. For the grocery connector, see the [implementation plan](docs/GROCERY-FLOW-PLAN.md) and [local development guide](docs/LOCAL-DEVELOPMENT.md).
 
 ---
 

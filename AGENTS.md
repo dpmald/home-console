@@ -6,7 +6,7 @@ Direct instructions from the person requesting the work take precedence over the
 
 ## Start here
 
-- Read README.md and docs/COLLABORATION.md, then the code relevant to the task.
+- Read README.md, docs/COLLABORATION.md, and docs/BACKLOG.md, then the code relevant to the task.
 - Inspect git status, the current branch, and recent commits before editing. Preserve existing work.
 - Refresh origin/main when network access permits, and check open pull requests before overlapping work. If access is blocked, report the last known commit instead of implying the checkout is current.
 - Work in a separate checkout or worktree for each concurrently running assistant.
