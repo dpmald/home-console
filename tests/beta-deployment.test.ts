@@ -107,7 +107,7 @@ test('hosted Beta unlock requires a same-origin device key and sets a host-only 
   const attempt = (body: string, source = origin) => unlockDevice(new NextRequest(origin + '/unlock', {
     method: 'POST', headers: { origin: source, 'content-type': 'application/x-www-form-urlencoded' }, body,
   }));
-  assert.equal(unlockForm().status, 200);
+  assert.equal(unlockForm(new NextRequest(origin + '/unlock')).status, 200);
   assert.equal((await attempt('key=wrong')).status, 401);
   assert.equal((await attempt('key=beta-device', 'https://elsewhere.test')).status, 403);
   const unlocked = await attempt('key=beta-device');
@@ -116,8 +116,70 @@ test('hosted Beta unlock requires a same-origin device key and sets a host-only 
   assert.match(unlocked.headers.get('set-cookie') ?? '', /beta_kiosk_key=beta-device/);
   assert.match(unlocked.headers.get('set-cookie') ?? '', /HttpOnly/i);
   assert.match(unlocked.headers.get('set-cookie') ?? '', /Secure/i);
-  env.HOME_CONSOLE_BETA_DEPLOYMENT = '0';
-  assert.equal(unlockForm().status, 404);
+  env.NODE_ENV = 'development';
+  assert.equal(unlockForm(new NextRequest(origin + '/unlock')).status, 404);
+});
+
+test('the family kiosk can unlock on screen and reopen the board with its saved cookie', async t => {
+  const env: Record<string, string | undefined> = process.env;
+  const deviceKey = 'family-test-device';
+  for (const [name, value] of Object.entries({ NODE_ENV: 'production', HOME_CONSOLE_BETA_DEPLOYMENT: '',
+    HOME_CONSOLE_GROCERY_DEVELOPMENT: '', KIOSK_ACCESS_TOKEN: deviceKey })) {
+    const old = env[name];
+    t.after(() => { if (old === undefined) delete env[name]; else env[name] = old; });
+    env[name] = value;
+  }
+  const origin = 'https://kitchen.example.test';
+  const request = (path: string, init?: ConstructorParameters<typeof NextRequest>[1]) => new NextRequest(origin + path, init);
+  const attempt = (value: string, source = origin) => unlockDevice(request('/unlock', {
+    method: 'POST', headers: { origin: source, 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ key: value }),
+  }));
+  for (const path of ['/', '/guide']) {
+    assert.equal(middleware(request(path)).headers.get('location'), origin + '/unlock');
+    assert.equal(middleware(request(path + '?key=old-key')).headers.get('location'), origin + '/unlock?invalid=1');
+  }
+  const stale = middleware(request('/', { headers: { cookie: 'kiosk_key=old-key' } }));
+  assert.equal(stale.headers.get('location'), origin + '/unlock');
+  assert.equal(middleware(request('/api/voice/session', { method: 'POST' })).status, 401);
+  const form = unlockForm(request('/unlock'));
+  assert.equal(form.status, 200);
+  assert.match(await form.text(), /type="password"/);
+  assert.match(form.headers.get('cache-control') ?? '', /no-store/);
+  assert.equal(form.headers.get('referrer-policy'), 'same-origin');
+
+  const invalid = await attempt('unrecognized-device');
+  assert.equal(invalid.status, 401);
+  assert.equal(invalid.headers.get('set-cookie'), null);
+  assert.equal(invalid.headers.get('referrer-policy'), 'same-origin');
+  assert.doesNotMatch(await invalid.text(), /unrecognized-device/);
+  assert.equal((await attempt(deviceKey, 'https://elsewhere.test')).status, 403);
+  assert.equal((await attempt('a'.repeat(1025))).status, 401);
+
+  for (const value of [deviceKey, 'KIOSK_ACCESS_TOKEN = ' + deviceKey]) {
+    const unlocked = await attempt(value);
+    assert.equal(unlocked.status, 303);
+    assert.equal(unlocked.headers.get('location'), origin + '/unlock?verify=1');
+    const issued = unlocked.headers.get('set-cookie') ?? '';
+    assert.match(issued, /; Secure/i);
+    assert.match(issued, /; HttpOnly/i);
+    assert.match(issued, /; SameSite=Lax/i);
+    assert.match(issued, /; Max-Age=31536000/i);
+    assert.doesNotMatch(issued, /; Domain=/i);
+    const headers = { cookie: issued.split(';')[0] };
+    assert.equal(headers.cookie, 'kiosk_key=' + deviceKey);
+    assert.equal(unlockForm(request('/unlock?verify=1', { headers })).headers.get('location'), origin + '/');
+    assert.equal(middleware(request('/', { headers })).headers.get('x-middleware-next'), '1');
+  }
+
+  const cookieMissing = unlockForm(request('/unlock?verify=1'));
+  assert.equal(cookieMissing.headers.get('location'), null);
+  assert.match(await cookieMissing.text(), /cookie|storage/i);
+  const legacy = middleware(request('/?key=' + deviceKey));
+  assert.equal(legacy.headers.get('location'), origin + '/');
+  assert.equal(legacy.cookies.get('kiosk_key')?.value, deviceKey);
+  env.KIOSK_ACCESS_TOKEN = '';
+  assert.equal(unlockForm(request('/unlock')).status, 503);
 });
 
 test('public hosted Beta allows viewing and requires a trusted device for grocery and proposal writes', async (t) => {
@@ -137,7 +199,7 @@ test('public hosted Beta allows viewing and requires a trusted device for grocer
     assert.equal(response.headers.get('x-middleware-next'), '1', path);
     assert.equal(response.headers.get('set-cookie'), null);
   }
-  assert.equal(unlockForm().status, 503);
+  assert.equal(unlockForm(req('/unlock')).status, 503);
   assert.equal(middleware(req('/beta?key=old&view=one')).headers.get('location'), host + '/beta?view=one');
   for (const path of ['/api/groceries', '/api/kiosk/order']) {
     assert.equal(requireKioskRequest(req(path)), null);

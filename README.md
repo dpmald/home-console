@@ -88,7 +88,7 @@ Instead of using Cozyla's stock calendar launcher, the console runs **Fully Kios
 
 1. **Install & Lock to Single-App Mode:**
    - Open Google Play on the Cozyla Calendar+ and install **Fully Kiosk Browser & Lockdown**.
-   - **Web Content Settings → Start URL:** `https://YOUR-VERCEL-DOMAIN.vercel.app/?key=YOUR_KIOSK_ACCESS_TOKEN` (authenticates the Cozyla with a 1-year HttpOnly cookie and strips `?key=` from the URL).
+   - Set **Web Content Settings → Start URL** to the family site's home address. On **Unlock Home Console**, paste the family device key and tap **Unlock this device**. The form also accepts a copied `KIOSK_ACCESS_TOKEN = …` line. The app remembers the device for up to one year while its login cookie and the production key remain valid. Existing private setup links still work.
    - **Kiosk Mode (Plus) → Enable Kiosk Mode:** `ON` (set a 4-digit PIN, e.g., `1234`, and enable **Launch on Boot** + **Disable Home/Status/Navigation Bars** so the Cozyla boots straight into your Kitchen Command Center after any power cycle).
 2. **Enable Hardware Permissions (Mic, Speakers, Camera, JS Bridge):**
    - **Web Content Settings → Enable Autoplay:** `ON` and **Audio / Video Capture (Microphone):** `Allow` (lets the Cozyla's far-field mic array and dual 5W speakers stream OpenAI Realtime WebRTC voice, NPR, and timer chimes without popups).
