@@ -1,6 +1,7 @@
 import type { NextRequest } from 'next/server';
 import { hasBearer, safeEqual } from './auth';
 import { kioskCookieName } from './kiosk-cookie';
+import { isKioskHomeNetwork } from './kiosk-home-network';
 import { isBetaDevicePath, isPublicHostedBeta } from './beta-deployment';
 
 /** Server-side defense for privileged device routes, independent of middleware. */
@@ -12,7 +13,7 @@ export function requireKioskRequest(req: NextRequest, mutation = false): Respons
   if (!publicDevice) {
     if (!token) return Response.json({ error: 'Device access is not configured.' }, { status: 503 });
     const cookie = req.cookies.get(kioskCookieName())?.value;
-    if (!bearer && !(cookie && safeEqual(cookie, token))) {
+    if (!bearer && !(cookie && safeEqual(cookie, token)) && !isKioskHomeNetwork(req)) {
       return Response.json({ error: 'Unlock this device to access groceries and voice.' }, { status: 401 });
     }
   }
