@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
 
 import { kioskCookieName } from './lib/kiosk-cookie';
+import { isKioskHomeNetwork } from './lib/kiosk-home-network';
 import { isBetaDeployment, isBetaPathAllowed, isPublicHostedBeta } from './lib/beta-deployment';
 
 export function middleware(req: NextRequest) {
@@ -67,6 +68,9 @@ export function middleware(req: NextRequest) {
 
   if (req.cookies.get(COOKIE)?.value === token) return NextResponse.next();
   if (req.headers.get('authorization') === `Bearer ${token}`) return NextResponse.next();
+  if (isKioskHomeNetwork(req)) {
+    return NextResponse.next({ headers: { 'Cache-Control': 'private, no-store' } });
+  }
 
   if (process.env.NODE_ENV === 'production' && req.method === 'GET'
       && (pathname === '/' || pathname === '/guide' || (beta && (pathname === '/beta' || pathname.startsWith('/beta/'))))) {

@@ -3,6 +3,7 @@ import { readBoundedBody } from '@/lib/request-body';
 import { safeEqual } from '@/lib/auth';
 import { isBetaDeployment, isPublicHostedBeta } from '@/lib/beta-deployment';
 import { kioskCookieName } from '@/lib/kiosk-cookie';
+import { isKioskHomeNetwork } from '@/lib/kiosk-home-network';
 
 export const dynamic = 'force-dynamic';
 
@@ -38,7 +39,7 @@ export function GET(req: NextRequest) {
   if (blocked) return blocked;
   if (!isBetaDeployment()) {
     const saved = req.cookies.get(kioskCookieName())?.value;
-    if (saved && safeEqual(saved, process.env.KIOSK_ACCESS_TOKEN!)) {
+    if ((saved && safeEqual(saved, process.env.KIOSK_ACCESS_TOKEN!)) || isKioskHomeNetwork(req)) {
       return NextResponse.redirect(new URL('/', req.url), { status: 303, headers: privateHeaders });
     }
     if (req.nextUrl.searchParams.get('verify') === '1') return form('cookie');
