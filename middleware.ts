@@ -54,6 +54,7 @@ export function middleware(req: NextRequest) {
     clean.searchParams.delete('key');
     const res = keyLogin ? NextResponse.redirect(clean) : NextResponse.next();
     res.headers.set('Cache-Control', 'private, no-store');
+    res.headers.set('Referrer-Policy', 'no-referrer');
     res.cookies.set(COOKIE, token, {
       httpOnly: true,
       sameSite: 'lax',
@@ -67,9 +68,11 @@ export function middleware(req: NextRequest) {
   if (req.cookies.get(COOKIE)?.value === token) return NextResponse.next();
   if (req.headers.get('authorization') === `Bearer ${token}`) return NextResponse.next();
 
-  if (beta && process.env.NODE_ENV === 'production' && req.method === 'GET'
-      && (pathname === '/' || pathname === '/beta' || pathname.startsWith('/beta/') || pathname === '/guide')) {
-    return NextResponse.redirect(new URL('/unlock', req.url), { headers: { 'Cache-Control': 'private, no-store' } });
+  if (process.env.NODE_ENV === 'production' && req.method === 'GET'
+      && (pathname === '/' || pathname === '/guide' || (beta && (pathname === '/beta' || pathname.startsWith('/beta/'))))) {
+    const unlock = new URL('/unlock', req.url);
+    if (!beta && searchParams.has('key')) unlock.searchParams.set('invalid', '1');
+    return NextResponse.redirect(unlock, { headers: { 'Cache-Control': 'private, no-store', 'Referrer-Policy': 'no-referrer' } });
   }
   return new NextResponse('Locked — open /?key=YOUR_KIOSK_ACCESS_TOKEN once on this device.', { status: 401 });
 }
