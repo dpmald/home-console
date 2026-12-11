@@ -31,8 +31,11 @@ test('Hey Kitchen starts one conversation, handles follow-ups and returns to loc
     };
   });
   let sessions = 0;
+  const replyOptions = [];
   await page.route('**/api/voice/session', async route => {
     sessions++;
+    const headers = route.request().headers();
+    replyOptions.push({ voice: headers['x-kitchen-reply-voice'], speed: headers['x-kitchen-reply-speed'] });
     const sdp = await page.evaluate(async offer => {
       const f = window.voiceFixture;
       const peer = new RTCPeerConnection();
@@ -75,10 +78,14 @@ test('Hey Kitchen starts one conversation, handles follow-ups and returns to loc
   const dialog = page.getByRole('dialog');
   const wake = dialog.getByRole('switch', { name: 'Hands-free wake' });
   const volume = dialog.getByRole('slider', { name: 'Reply volume' });
+  const speed = dialog.getByRole('slider', { name: 'Reply speed' });
+  const preset = dialog.getByRole('combobox', { name: 'Voice', exact: true });
 
   await launcher.click();
   assert.equal(await wake.getAttribute('aria-checked'), 'false');
   assert.equal(await volume.inputValue(), '25');
+  assert.equal(await speed.inputValue(), '1');
+  assert.equal(await preset.inputValue(), '');
   assert.equal(await page.evaluate(() => window.voiceFixture.tracks.length), 0);
   await wake.click();
   await dialog.getByText('Listening for “Hey Kitchen”').waitFor();
@@ -87,6 +94,10 @@ test('Hey Kitchen starts one conversation, handles follow-ups and returns to loc
   await page.evaluate(audio => window.voiceFixture.speak(audio), wakeAudio);
   await dialog.getByRole('heading', { name: 'Listening' }).waitFor();
   assert.equal(sessions, 1);
+  assert.deepEqual(replyOptions[0], { voice: undefined, speed: undefined });
+  await preset.selectOption('cedar');
+  for (let step = 0; step < 3; step++) await speed.press('ArrowLeft');
+  assert.equal(await speed.inputValue(), '0.85');
   assert.deepEqual(await page.evaluate(() => window.voiceFixture.tracks.map(t => t.readyState)), ['ended', 'live']);
 
   await page.waitForFunction(() => [...document.querySelectorAll('audio')].some(audio => audio.srcObject));
@@ -153,6 +164,7 @@ test('Hey Kitchen starts one conversation, handles follow-ups and returns to loc
   await dialog.getByRole('button', { name: 'Send' }).click();
   await page.waitForFunction(() => window.voiceFixture.messages.some(m => m.item?.content?.[0]?.text === 'Show my timers'));
   assert.equal(sessions, 2);
+  assert.deepEqual(replyOptions[1], { voice: 'cedar', speed: '0.85' });
   assert.equal(await page.evaluate(() => window.voiceFixture.tracks.length), 3);
   await page.setViewportSize({ width: 390, height: 844 });
   const panel = await dialog.boundingBox();
@@ -163,6 +175,8 @@ test('Hey Kitchen starts one conversation, handles follow-ups and returns to loc
   await page.reload();
   await launcher.click();
   assert.equal(await volume.inputValue(), '10');
+  assert.equal(await preset.inputValue(), 'cedar');
+  assert.equal(await speed.inputValue(), '0.85');
 });
 
 test('failed connection preserves a typed question and late mic permission cannot reopen a closed conversation', async t => {
