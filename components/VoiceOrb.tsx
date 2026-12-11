@@ -6,6 +6,8 @@ import { startWakeListener } from '@/lib/voice/wake';
 import styles from './VoiceOrb.module.css';
 
 const WAKE_PREFERENCE = 'home-console.wake.enabled';
+const VOLUME_PREFERENCE = 'home-console.voice.volume';
+const DEFAULT_VOLUME = 25;
 type WakeStatus = 'off' | 'starting' | 'armed' | 'error';
 
 interface Props {
@@ -39,6 +41,7 @@ export function VoiceOrb(props: Props) {
   const audio = useRef<HTMLAudioElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
   const tone = useRef<AudioContext | null>(null);
+  const volume = useRef(DEFAULT_VOLUME);
   const call = useRef<ReturnType<typeof createConversation> | null>(null);
   const detector = useRef<AbortController | null>(null);
   const wantsWake = useRef(false);
@@ -51,6 +54,7 @@ export function VoiceOrb(props: Props) {
   const [caption, setCaption] = useState('');
   const [issue, setIssue] = useState('');
   const [draft, setDraft] = useState('');
+  const [replyVolume, setReplyVolume] = useState(DEFAULT_VOLUME);
 
   function unlockSound() {
     try {
@@ -73,6 +77,7 @@ export function VoiceOrb(props: Props) {
 
   const startCall = useCallback((useMic: boolean, firstText?: string, woken = false) => {
     if (call.current || !audio.current || document.hidden || latest.current.suspended) return;
+    unlockSound();
     pauseWake();
     setIssue('');
     setCaption('');
@@ -104,7 +109,7 @@ export function VoiceOrb(props: Props) {
           setWakeError('Hands-free is paused. Check the connection, then retry.');
         }
       },
-    });
+    }, tone.current, volume.current / 100);
     call.current = session;
     void session.start(useMic, firstText);
   }, [pauseWake]);
@@ -133,7 +138,14 @@ export function VoiceOrb(props: Props) {
 
   useEffect(() => {
     mounted.current = true;
-    try { wantsWake.current = localStorage.getItem(WAKE_PREFERENCE) === '1'; } catch { /* Private mode. */ }
+    try {
+      wantsWake.current = localStorage.getItem(WAKE_PREFERENCE) === '1';
+      const saved = localStorage.getItem(VOLUME_PREFERENCE);
+      if (saved !== null && /^\d{1,3}$/.test(saved) && Number(saved) <= 100) {
+        volume.current = Number(saved);
+        setReplyVolume(volume.current);
+      }
+    } catch { /* Private mode. */ }
     setEnabled(wantsWake.current);
     arm();
     const suspend = () => {
@@ -212,6 +224,13 @@ export function VoiceOrb(props: Props) {
     } else startCall(false, text);
   }
 
+  function changeReplyVolume(value: number) {
+    volume.current = value;
+    setReplyVolume(value);
+    call.current?.setReplyVolume(value / 100);
+    try { localStorage.setItem(VOLUME_PREFERENCE, String(value)); } catch { /* This tab still works. */ }
+  }
+
   const live = status !== 'idle';
   const heading = { idle: 'Kitchen voice', connecting: 'Connecting…', listening: 'Listening',
     speaking: 'Speaking', typing: 'Ready for your question' }[status];
@@ -248,6 +267,13 @@ export function VoiceOrb(props: Props) {
           value={draft} onChange={event => setDraft(event.target.value)} />
         <button type="submit" disabled={!draft.trim() || status === 'connecting'}>Send</button>
       </form>
+      <div className={styles.volume}>
+        <label htmlFor="kitchen-reply-volume">Reply volume</label>
+        <input id="kitchen-reply-volume" type="range" min={0} max={100} step={5} value={replyVolume}
+          aria-valuetext={replyVolume === 0 ? 'Muted' : `${replyVolume}%`}
+          onChange={event => changeReplyVolume(event.currentTarget.valueAsNumber)} />
+        <span aria-hidden="true">{replyVolume}%</span>
+      </div>
       <div className={styles.setting}>
         <div>
           <strong>Hands-free wake</strong>

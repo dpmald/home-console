@@ -17,7 +17,7 @@
   text-align: left;
   font-family: var(--font-sans);
 }
-.header, .heading, .controls, .form, .setting {
+.header, .heading, .controls, .form, .volume, .setting {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -54,6 +54,9 @@
   background: var(--surface-tint);
 }
 .setting { border-top: 1px solid var(--border); padding-top: 14px; }
+.volume { margin: 0 0 8px; gap: 12px; font-size: 15px; font-weight: 700; }
+.volume input { flex: 1; min-width: 0; min-height: 48px; margin: 0; accent-color: var(--cobalt); }
+.volume span { min-width: 3.5ch; text-align: end; font-variant-numeric: tabular-nums; }
 .setting small, .privacy { display: block; color: var(--text-secondary); font-size: 14px; line-height: 1.4; }
 .setting small { margin-top: 4px; }
 .panel .toggle[aria-checked=true] { color: var(--emerald); border-color: var(--sage); background: var(--emerald-surface); }
