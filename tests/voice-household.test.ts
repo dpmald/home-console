@@ -112,10 +112,11 @@ test('authenticated calendar reads include general events, times and requested n
 test('session advertises board and household tools, and synthetic sessions exclude live integrations', async (t) => {
   environment(t, {
     KIOSK_ACCESS_TOKEN: 'synthetic-kiosk', OPENAI_API_KEY: 'synthetic', HOME_CONSOLE_GROCERY_DEVELOPMENT: undefined,
-    HOME_CONSOLE_BETA_DEPLOYMENT: undefined,
+    HOME_CONSOLE_BETA_DEPLOYMENT: undefined, OPENAI_REALTIME_MODEL: undefined,
   });
   let names: string[] = [];
   let instructions = '';
+  let model = '';
   t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
     assert.equal(url, 'https://api.openai.com/v1/realtime/calls');
     const body = init.body as FormData;
@@ -123,17 +124,21 @@ test('session advertises board and household tools, and synthetic sessions exclu
     const config = JSON.parse(String(body.get('session')));
     names = config.tools.map((tool: { name: string }) => tool.name);
     instructions = config.instructions;
+    model = config.model;
     return new Response('synthetic answer', { status: 200 });
   });
   const connect = () => createSession(request('/api/voice/session', 'synthetic offer', 'application/sdp'));
   assert.equal((await connect()).status, 200);
+  assert.equal(model, 'gpt-realtime-2.1');
   for (const name of ['get_current_time', 'get_console_context', 'get_today_overview', 'show_console_view', 'show_recipe_view', 'set_console_theme', 'control_recipe_step', 'control_timer', 'get_schedule', 'plan_fridge_meal', 'get_grocery_requests', 'post_developer_feedback']) {
     assert.ok(names.includes(name), name);
   }
   assert.match(instructions, /Use English by default.*only if the speaker explicitly asks/);
   assert.match(instructions, /call get_current_time on every request.*Wait for the tool result/);
   process.env.HOME_CONSOLE_GROCERY_DEVELOPMENT = '1';
+  process.env.OPENAI_REALTIME_MODEL = 'configured-realtime-model';
   assert.equal((await connect()).status, 200);
+  assert.equal(model, 'configured-realtime-model');
   assert.ok(names.includes('get_console_context') && names.includes('add_grocery_items'));
   for (const name of ['get_schedule', 'set_dinner', 'post_to_slack', 'control_spotify', 'play_npr', 'post_developer_feedback']) assert.ok(!names.includes(name), name);
   assert.equal((await voiceTool('get_schedule')).status, 400);
