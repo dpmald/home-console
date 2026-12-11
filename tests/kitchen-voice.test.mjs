@@ -3,8 +3,9 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { openKitchen } from './helpers/kiosk-browser.mjs';
 
-test('Hey Kitchen starts one conversation, handles follow-ups and returns to local standby', async t => {
+test('Hey Kitchen handles follow-ups and a brief disconnect in the same conversation', async t => {
   const page = await openKitchen(t, { viewport: { width: 1920, height: 1080 } });
+  await page.clock.install();
   const wakeAudio = readFileSync('tests/fixtures/voice-wake/hey-kitchen.wav').toString('base64');
   // Synthetic device audio, with real browser media tracks, acoustic model and WebRTC transport.
   await page.evaluate(() => {
@@ -12,6 +13,14 @@ test('Hey Kitchen starts one conversation, handles follow-ups and returns to loc
     const audio = new AudioContext();
     const microphones = [];
     const messages = [];
+    let clientPeer;
+    const NativePeer = window.RTCPeerConnection;
+    window.RTCPeerConnection = class extends NativePeer {
+      constructor(config) {
+        super(config);
+        clientPeer = this;
+      }
+    };
     navigator.mediaDevices.getUserMedia = async () => {
       await audio.resume();
       const dest = audio.createMediaStreamDestination();
@@ -21,6 +30,11 @@ test('Hey Kitchen starts one conversation, handles follow-ups and returns to loc
     };
     window.voiceFixture = {
       tracks, messages, peers: [], audio, channel: null,
+      createProviderPeer: () => new NativePeer(),
+      setConnectionState(state) {
+        Object.defineProperty(clientPeer, 'connectionState', { configurable: true, value: state });
+        clientPeer.dispatchEvent(new Event('connectionstatechange'));
+      },
       async speak(base64) {
         const bytes = Uint8Array.from(atob(base64), c => c.charCodeAt(0));
         const source = audio.createBufferSource();
@@ -38,7 +52,7 @@ test('Hey Kitchen starts one conversation, handles follow-ups and returns to loc
     replyOptions.push({ voice: headers['x-kitchen-reply-voice'], speed: headers['x-kitchen-reply-speed'] });
     const sdp = await page.evaluate(async offer => {
       const f = window.voiceFixture;
-      const peer = new RTCPeerConnection();
+      const peer = f.createProviderPeer();
       f.peers.push(peer);
       const output = f.audio.createMediaStreamDestination();
       const oscillator = f.audio.createOscillator();
@@ -123,6 +137,12 @@ test('Hey Kitchen starts one conversation, handles follow-ups and returns to loc
   assert.equal(await volume.inputValue(), '10');
   await page.waitForFunction(() => window.measureReply() > 0.02, undefined, { timeout: 8000 });
 
+  await page.evaluate(() => window.voiceFixture.setConnectionState('disconnected'));
+  await dialog.getByRole('button', { name: 'End conversation' }).waitFor();
+  assert.equal(await page.evaluate(() => window.voiceFixture.tracks[1].readyState), 'live');
+  await page.evaluate(() => window.voiceFixture.setConnectionState('connected'));
+  await page.clock.fastForward(5000);
+
   await tool('timer1', 'set_timer', { seconds: 75, label: 'Pasta' });
   assert.equal((await result('timer1')).ok, true);
   await tool('timer1', 'set_timer', { seconds: 75, label: 'Pasta' });
@@ -169,7 +189,12 @@ test('Hey Kitchen starts one conversation, handles follow-ups and returns to loc
   await page.setViewportSize({ width: 390, height: 844 });
   const panel = await dialog.boundingBox();
   assert.ok(panel.x >= 0 && panel.x + panel.width <= 390 && panel.y >= 0 && panel.y + panel.height <= 844);
-  await dialog.getByRole('button', { name: 'End conversation' }).click();
+  await page.evaluate(() => window.voiceFixture.setConnectionState('disconnected'));
+  await dialog.getByRole('button', { name: 'End conversation' }).waitFor();
+  await page.clock.fastForward(5000);
+  await dialog.getByText(/Voice disconnected/).waitFor({ timeout: 8000 });
+  await dialog.getByRole('button', { name: 'Talk', exact: true }).waitFor();
+  assert.equal(sessions, 2);
   assert.equal(await page.evaluate(() => localStorage.getItem('home-console.wake.enabled')), '0');
   await page.setViewportSize({ width: 1920, height: 1080 });
   await page.reload();

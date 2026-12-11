@@ -15,6 +15,8 @@ interface Callbacks {
 }
 
 const UNCONFIRMED = 'The console could not confirm this action. Check the screen before trying it again.';
+const DISCONNECTED = 'Voice disconnected. Check the screen before retrying a change.';
+const DISCONNECT_GRACE_MS = 5000;
 
 function record(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value);
@@ -35,6 +37,7 @@ export function createConversation(
   let sender: RTCRtpSender | undefined;
   let micPending = false;
   let deadline: ReturnType<typeof setTimeout> | undefined;
+  let disconnectDeadline: ReturnType<typeof setTimeout> | undefined;
   let responseActive = false;
   let replyPending = false;
   let playing = false;
@@ -60,6 +63,7 @@ export function createConversation(
     if (signal.aborted) return;
     controller.abort();
     clearTimeout(deadline);
+    clearTimeout(disconnectDeadline);
     mic?.getTracks().forEach(track => track.stop());
     channel?.close();
     peer?.close();
@@ -294,7 +298,20 @@ export function createConversation(
         void audio.play().catch(() => end('Allow audio playback on this console, then tap Talk.'));
       };
       peer.onconnectionstatechange = () => {
-        if (peer?.connectionState === 'failed' || peer?.connectionState === 'disconnected') end('Voice disconnected. Check the screen before retrying a change.');
+        if (signal.aborted) return;
+        switch (peer?.connectionState) {
+          case 'disconnected':
+            // A temporary WebRTC disconnect can recover on the same peer.
+            disconnectDeadline ??= setTimeout(() => end(DISCONNECTED), DISCONNECT_GRACE_MS);
+            break;
+          case 'connected':
+            clearTimeout(disconnectDeadline);
+            disconnectDeadline = undefined;
+            break;
+          case 'failed':
+            end(DISCONNECTED);
+            break;
+        }
       };
       sender = peer.addTransceiver('audio', { direction: 'sendrecv' }).sender;
       if (useMic) {

@@ -18,7 +18,7 @@ The grocery test adds a synthetic item through the device API, retries the same 
 
 ## Checking voice
 
-The voice checks use synthetic speech and household examples. The keyword test runs the local acoustic model. The browser regression exercises wake, conversation, follow-up tools and release of the microphone against a simulated Realtime peer. For a wall-device acceptance check, enable hands-free on the authenticated family board, say “Hey Kitchen,” wait for the listening cue, set a short timer, ask how long remains, then end the conversation and wake it again. Check speaker interruption and recognition at normal kitchen distance with typical background noise. The real provider requires the server’s Realtime key.
+The voice checks use synthetic speech and household examples. The keyword test runs the local acoustic model. The browser regression exercises wake, conversation, follow-up tools and release of the microphone against a simulated Realtime peer. It verifies that a brief WebRTC disconnect can recover within the same conversation and that the session ends if the disconnect persists for five seconds. For a wall-device acceptance check, enable hands-free on the authenticated family board, say “Hey Kitchen,” wait for the listening cue, set a short timer, ask how long remains, then end the conversation and wake it again. Check speaker interruption and recognition at normal kitchen distance with typical background noise. The real provider requires the server’s Realtime key.
 
 ## Checking the hosted grocery list
 
