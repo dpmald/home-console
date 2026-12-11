@@ -44,15 +44,17 @@ Open **Dinner Hub → Shared grocery list** on the family display, or **Grocerie
 
 ### Talk to the kitchen
 
-Open **Kitchen voice** on the family board (under **More** on a phone). Tap **Talk** for one conversation, or enable **Hands-free wake** on that device. Allow microphone access, keep the board in the foreground, and say **“Hey Kitchen.”** Wait for the listening tone or the **Listening** indicator before asking. You can interrupt, ask follow-up questions, or type in the same conversation. Say **“That’s all”** or tap **End conversation** to return to standby. To switch off standby listening, turn off **Hands-free wake**.
+Open **Kitchen voice** on the family board (under **More** on a phone). Tap **Talk** for one conversation, or enable **Hands-free wake** on that device. Allow microphone access and keep the board in the foreground. Say **“Hey Kitchen, set a ten-minute pasta timer”** in one breath. The display holds the start of the request in memory while the voice connection opens. You can interrupt, ask follow-up questions, or type in the same conversation. Say **“That’s all”** or tap **End conversation** to return to standby. To switch off standby listening, turn off **Hands-free wake**.
 
 Use **Reply volume** to adjust or mute the assistant’s speech on this device. It starts at 25% and remembers your setting. Kitchen replies in English unless you explicitly ask it to use another language. Ask “What time is it?” to check the current time in the family timezone.
 
-Under **Next conversation**, choose a **Voice** and adjust **Reply speed** from 0.25× to 1.5×. The device saves both choices. Start a new conversation to hear the change. **Console default** uses the voice configured on the server.
+Under **Next conversation**, choose a **Voice**, adjust **Reply speed** from 0.25× to 1.5×, or change **Turn timing**. **Standard** listens for 700 ms of silence, **Quick** listens for 500 ms, and **Adaptive** uses the words and cadence to estimate when you have finished. The device saves these choices for the next conversation. **Console default** uses the voice configured on the server.
+
+Open **Voice diagnostics** to see the wake-to-ready time, estimates for the latest spoken turn, interruptions and audio packet statistics. Measurements stay on this device for the current or most recent conversation.
 
 Try “What’s on our calendar tomorrow?”, “Who can cook tonight?”, or “Set a ten-minute pasta timer.” Then ask “How much time is left?” The assistant can use the screen you’re looking at, current household records and the console’s connected controls. Grocery requests use the shared list and its existing cart workflow. Warren handles checkout.
 
-To leave a development note, wake Kitchen, wait for the tone, then say **“Log a bug for Gemini. The Dinner button disappears when I rotate the screen.”** You can also say **“Feature request for Codex. Let me give each timer its own chime.”** Kitchen reads the note back and asks before posting. The Home Console bot adds one searchable message to the Slack backlog in **#home-console**, labeled **Bug** or **Feature request** and **Gemini (Daniela)** or **Codex (Warren)**. A successful reply confirms that Slack accepted the post for later triage.
+To leave a development note, say **“Hey Kitchen, log a bug for Gemini. The Dinner button disappears when I rotate the screen.”** You can also say **“Feature request for Codex. Let me give each timer its own chime.”** Kitchen reads the note back and asks before posting. The Home Console bot adds one searchable message to the Slack backlog in **#home-console**, labeled **Bug** or **Feature request** and **Gemini (Daniela)** or **Codex (Warren)**. A successful reply confirms that Slack accepted the post for later triage.
 
 The Cozyla uses its existing kitchen login. The family server posts with `SLACK_BOT_TOKEN`. To use a different backlog channel, set `SLACK_CHANNEL_BACKLOG` to its Slack channel ID and give the Home Console bot access there.
 

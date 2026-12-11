@@ -8,7 +8,7 @@ import { voicePage } from '../lib/voice/request';
 import { demoKitchenState } from '../lib/demo';
 import { controlSpotify } from '../lib/spotify';
 import { TZ, zonedTimeToUtc } from '../lib/time';
-import { SPEED_HEADER, VOICE_HEADER } from '../lib/voice/reply-options';
+import { SPEED_HEADER, VOICE_HEADER, TURN_TIMING_HEADER } from '../lib/voice/reply-options';
 
 function environment(t: TestContext, values: Record<string, string | undefined>) {
   for (const [key, value] of Object.entries(values)) {
@@ -166,9 +166,11 @@ test('the session honors valid device reply choices and keeps the server voice a
   environment(t, { KIOSK_ACCESS_TOKEN: 'synthetic-kiosk', OPENAI_API_KEY: 'synthetic',
     OPENAI_REALTIME_VOICE: 'marin', HOME_CONSOLE_BETA_DEPLOYMENT: undefined });
   const outputs: unknown[] = [];
+  const turnModes: unknown[] = [];
   t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
     const config = JSON.parse(String((init.body as FormData).get('session')));
     outputs.push(config.audio.output);
+    turnModes.push(config.audio.input.turn_detection);
     return new Response('synthetic answer');
   });
   const connect = (choices: Record<string, string> = {}) => createSession(new NextRequest(origin + '/api/voice/session', {
@@ -177,12 +179,19 @@ test('the session honors valid device reply choices and keeps the server voice a
   }));
 
   assert.equal((await connect()).status, 200);
-  assert.equal((await connect({ [VOICE_HEADER]: 'cedar', [SPEED_HEADER]: '0.85' })).status, 200);
+  assert.equal((await connect({ [VOICE_HEADER]: 'cedar', [SPEED_HEADER]: '0.85', [TURN_TIMING_HEADER]: 'quick' })).status, 200);
+  assert.equal((await connect({ [TURN_TIMING_HEADER]: 'semantic' })).status, 200);
+  assert.equal((await connect({ [TURN_TIMING_HEADER]: 'unknown' })).status, 400);
   assert.equal((await connect({ [VOICE_HEADER]: 'unknown' })).status, 400);
   for (const speed of ['0', '0.24', '1.51', 'Infinity', '', '0.8, 1.2']) {
     assert.equal((await connect({ [SPEED_HEADER]: speed })).status, 400, speed);
   }
-  assert.deepEqual(outputs, [{ voice: 'marin' }, { voice: 'cedar', speed: 0.85 }]);
+  assert.deepEqual(outputs, [{ voice: 'marin' }, { voice: 'cedar', speed: 0.85 }, { voice: 'marin' }]);
+  assert.deepEqual(turnModes, [
+    { type: 'server_vad', silence_duration_ms: 700, interrupt_response: true },
+    { type: 'server_vad', silence_duration_ms: 500, interrupt_response: true },
+    { type: 'semantic_vad', eagerness: 'auto', interrupt_response: true },
+  ]);
 });
 
 test('grocery cancellation carries the exact revision and verifies the changed row', async (t) => {

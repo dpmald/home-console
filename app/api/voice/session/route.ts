@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { CLIENT_TOOL_NAMES, GROCERY_VOICE_TOOL_NAMES, VOICE_TOOLS } from '@/lib/voice/tools';
-import { isReplyVoice, isReplySpeed, VOICE_HEADER, SPEED_HEADER, type ReplyOptions } from '@/lib/voice/reply-options';
+import { isReplyVoice, isReplySpeed, isTurnTiming, turnDetection, VOICE_HEADER, SPEED_HEADER, TURN_TIMING_HEADER, type ReplyOptions } from '@/lib/voice/reply-options';
 import { fmtDay, todayISO, TZ } from '@/lib/time';
 import { requireKioskRequest } from '@/lib/kiosk-auth';
 import { readBoundedBody, RequestBodyError } from '@/lib/request-body';
@@ -35,7 +35,7 @@ function buildSessionConfig(options: ReplyOptions) {
     model,
     instructions,
     audio: {
-      input: { noise_reduction: { type: 'far_field' }, turn_detection: { type: 'server_vad', silence_duration_ms: 700, interrupt_response: true } },
+      input: { noise_reduction: { type: 'far_field' }, turn_detection: turnDetection(options.turnTiming) },
       output: { voice, speed: options.speed },
     },
     tools: groceryDevelopment
@@ -60,6 +60,10 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Voice could not connect. Please try again.' }, { status: 415 });
   }
   const voice = req.headers.get(VOICE_HEADER) ?? undefined;
+  const turnTiming = req.headers.get(TURN_TIMING_HEADER) ?? undefined;
+  if (turnTiming !== undefined && !isTurnTiming(turnTiming)) {
+    return NextResponse.json({ error: 'Choose a supported turn timing.' }, { status: 400 });
+  }
   const rawSpeed = req.headers.get(SPEED_HEADER);
   const speed = rawSpeed === null ? undefined : Number(rawSpeed);
   if ((voice !== undefined && !isReplyVoice(voice)) || (speed !== undefined && !isReplySpeed(speed))) {
@@ -73,7 +77,7 @@ export async function POST(req: NextRequest) {
     }
     const fd = new FormData();
     fd.set('sdp', sdp);
-    fd.set('session', JSON.stringify(buildSessionConfig({ voice, speed })));
+    fd.set('session', JSON.stringify(buildSessionConfig({ voice, speed, turnTiming })));
 
     const r = await fetch('https://api.openai.com/v1/realtime/calls', {
       method: 'POST',

@@ -73,6 +73,12 @@
 .setting small { margin-top: 4px; }
 .panel .toggle[aria-checked=true] { color: var(--emerald); border-color: var(--sage); background: var(--emerald-surface); }
 .privacy { margin: 12px 0 0; font-size: 12px; }
+.diagnostics { margin-top: 8px; border-top: 1px solid var(--border); font-size: 14px; }
+.diagnostics summary { cursor: pointer; min-height: 48px; line-height: 48px; font-weight: 700; }
+.diagnostics summary:focus-visible { outline: 3px solid var(--cobalt); outline-offset: 2px; }
+.diagnostics dl { display: grid; grid-template-columns: 1fr auto; gap: 5px 10px; margin: 0; }
+.diagnostics dd { margin: 0; text-align: end; font-variant-numeric: tabular-nums; }
+.diagnostics p { margin: 8px 0 0; color: var(--text-secondary); line-height: 1.4; }
 @media (max-width: 600px) {
   .panel { inset-inline: 10px; bottom: calc(env(safe-area-inset-bottom) + 76px); width: auto; max-height: calc(100dvh - 96px); padding: 16px; }
 }

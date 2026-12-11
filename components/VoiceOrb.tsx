@@ -3,9 +3,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createConversation, type ConversationStatus, type VoiceClientTool } from '@/lib/voice/conversation';
 import { DEFAULT_REPLY_SPEED, MAX_REPLY_SPEED, MIN_REPLY_SPEED, REPLY_VOICES,
-  isReplySpeed, isReplyVoice, type ReplyOptions } from '@/lib/voice/reply-options';
-import { startWakeListener } from '@/lib/voice/wake';
+  isReplySpeed, isReplyVoice, isTurnTiming, type ReplyOptions } from '@/lib/voice/reply-options';
+import { startWakeListener, type WakeHandoff } from '@/lib/voice/wake';
 import styles from './VoiceOrb.module.css';
+import { VoiceDiagnosticsPanel } from './VoiceDiagnosticsPanel';
+import type { VoiceDiagnostics } from '@/lib/voice/diagnostics';
 
 const WAKE_PREFERENCE = 'home-console.wake.enabled';
 const VOLUME_PREFERENCE = 'home-console.voice.volume';
@@ -58,6 +60,7 @@ export function VoiceOrb(props: Props) {
   const [caption, setCaption] = useState('');
   const [issue, setIssue] = useState('');
   const [draft, setDraft] = useState('');
+  const [diagnostics, setDiagnostics] = useState<VoiceDiagnostics | null>(null);
   const [replyVolume, setReplyVolume] = useState(DEFAULT_VOLUME);
   const [reply, setReply] = useState<ReplyOptions>({});
 
@@ -80,23 +83,28 @@ export function VoiceOrb(props: Props) {
     if (mounted.current) setStatus('idle');
   }, []);
 
-  const startCall = useCallback((useMic: boolean, firstText?: string, woken = false) => {
-    if (call.current || !audio.current || document.hidden || latest.current.suspended) return;
+  const startCall = useCallback((useMic: boolean, firstText?: string, handoff?: WakeHandoff) => {
+    if (call.current || !audio.current || document.hidden || latest.current.suspended) {
+      handoff?.close();
+      return;
+    }
     unlockSound();
     pauseWake();
     setIssue('');
-    setCaption('');
+    setCaption(handoff ? 'Keep speaking. Kitchen is picking up your question.' : '');
     setStatus('connecting');
     latest.current.onOpenChange(true);
     const session = createConversation(audio.current, {
       onClientTool: (name, args) => latest.current.onClientTool(name, args),
       onServerToolDone: name => latest.current.onServerToolDone(name),
       onCaption: setCaption,
+      onDiagnostics: setDiagnostics,
+      wakeDetectedAt: handoff?.detectedAt,
       onStatus: setStatus,
       onReady: () => {
         if (firstText) setDraft(current => current.trim() === firstText ? '' : current);
-        if (!useMic) return;
-        // A restored hands-free preference can wake before anyone has opened the panel.
+        if (handoff) setCaption('');
+        if (!useMic || handoff) return;
         unlockSound();
         const context = tone.current;
         if (context?.state === 'running') readyTone(context);
@@ -108,7 +116,7 @@ export function VoiceOrb(props: Props) {
         setIssue(error || '');
         if (!error) latest.current.onOpenChange(false);
         // A configuration or connection failure must not repeatedly open paid sessions.
-        if (error && woken) {
+        if (error && handoff) {
           wakeBlocked.current = true;
           setWake('error');
           setWakeError('Hands-free is paused. Check the connection, then retry.');
@@ -116,7 +124,7 @@ export function VoiceOrb(props: Props) {
       },
     }, tone.current, volume.current / 100);
     call.current = session;
-    void session.start(useMic, firstText, replyOptions.current);
+    void session.start(useMic, firstText, replyOptions.current, handoff);
   }, [pauseWake]);
 
   const arm = useCallback(() => {
@@ -133,8 +141,9 @@ export function VoiceOrb(props: Props) {
       setWakeError(error.message.slice(0, 240) || 'Check microphone access and retry.');
       setWake('error');
     };
-    void startWakeListener(() => {
-      if (!controller.signal.aborted && detector.current === controller) startCall(true, undefined, true);
+    void startWakeListener(handoff => {
+      if (!controller.signal.aborted && detector.current === controller) startCall(true, undefined, handoff);
+      else handoff.close();
     }, failed, controller.signal).then(stop => {
       if (controller.signal.aborted) stop();
       else setWake('armed');
@@ -154,6 +163,7 @@ export function VoiceOrb(props: Props) {
       replyOptions.current = {
         voice: isReplyVoice(options?.voice) ? options.voice : undefined,
         speed: isReplySpeed(options?.speed) ? options.speed : undefined,
+        turnTiming: isTurnTiming(options?.turnTiming) ? options.turnTiming : undefined,
       };
       setReply(replyOptions.current);
     } catch { /* Private mode. */ }
@@ -254,7 +264,7 @@ export function VoiceOrb(props: Props) {
     speaking: 'Speaking', typing: 'Ready for your question' }[status];
   const handsFree = wake === 'armed' ? 'Listening for “Hey Kitchen”'
     : wake === 'starting' ? 'Starting wake detection…'
-    : enabled && live ? 'Resumes after this conversation' : 'Say “Hey Kitchen”, wait for the tone, then ask.';
+    : enabled && live ? 'Resumes after this conversation' : 'Say “Hey Kitchen” and your question together.';
 
   return <>
     <audio ref={audio} autoPlay playsInline />
@@ -311,6 +321,17 @@ export function VoiceOrb(props: Props) {
             onChange={event => changeReplyOptions({ ...reply, speed: event.currentTarget.valueAsNumber })} />
           <span aria-hidden="true">{replySpeed}×</span>
         </div>
+        <div className={styles.voiceOption}>
+          <label htmlFor="kitchen-turn-timing">Turn timing</label>
+          <select id="kitchen-turn-timing" value={reply.turnTiming ?? 'standard'} onChange={event => {
+            const turnTiming = event.currentTarget.value;
+            if (isTurnTiming(turnTiming)) changeReplyOptions({ ...reply, turnTiming });
+          }}>
+            <option value="standard">Standard · 700 ms</option>
+            <option value="quick">Quick · 500 ms</option>
+            <option value="semantic">Adaptive · follow speech</option>
+          </select>
+        </div>
       </fieldset>
       <div className={styles.setting}>
         <div>
@@ -322,6 +343,7 @@ export function VoiceOrb(props: Props) {
       </div>
       {enabled && wakeError && !live && <button type="button" onClick={() => preferWake(true)}>Retry wake detection</button>}
       <p className={styles.privacy}>Wake detection runs on this device. Conversations use OpenAI.</p>
+      <VoiceDiagnosticsPanel data={diagnostics} />
     </section>}
   </>;
 }

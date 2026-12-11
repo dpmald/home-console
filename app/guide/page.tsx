@@ -135,7 +135,7 @@ export default function InteractiveGuidePage() {
               <p className="row-meta" style={{ lineHeight: 1.45 }}>
                 Open <strong>Kitchen voice</strong> in the bottom bar, or under <strong>More</strong> on a phone.
                 You can talk by tapping the microphone or turn on <strong>Hey Kitchen</strong> for this device.
-                With the family board open, say “Hey Kitchen”, wait for it to listen, then ask your question.
+                With the family board open, say “Hey Kitchen, what’s for dinner?” in one breath.
                 You can ask follow-ups in the same conversation. Say “that’s all” to finish.
               </p>
               {[
