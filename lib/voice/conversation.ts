@@ -1,6 +1,8 @@
 import { CLIENT_TOOL_NAMES } from './tools';
+import type { WakeHandoff } from './wake';
 import { voiceResultSucceeded } from './request';
-import { DEFAULT_REPLY_SPEED, VOICE_HEADER, SPEED_HEADER, type ReplyOptions } from './reply-options';
+import { observeConversation, type VoiceDiagnostics } from './diagnostics';
+import { DEFAULT_REPLY_SPEED, VOICE_HEADER, SPEED_HEADER, TURN_TIMING_HEADER, type ReplyOptions } from './reply-options';
 
 export type ConversationStatus = 'connecting' | 'listening' | 'typing' | 'speaking';
 export type VoiceClientTool = (name: string, args: Record<string, unknown>) => unknown | Promise<unknown>;
@@ -8,6 +10,8 @@ export type VoiceClientTool = (name: string, args: Record<string, unknown>) => u
 interface Callbacks {
   onStatus: (state: ConversationStatus) => void;
   onCaption: (text: string) => void;
+  onDiagnostics: (snapshot: VoiceDiagnostics) => void;
+  wakeDetectedAt?: number;
   onClientTool: VoiceClientTool;
   onServerToolDone: (name: string) => void;
   onEnded: (message?: string) => void;
@@ -34,6 +38,7 @@ export function createConversation(
   let peer: RTCPeerConnection | undefined;
   let channel: RTCDataChannel | undefined;
   let mic: MediaStream | undefined;
+  let wakeInput: WakeHandoff | undefined;
   let sender: RTCRtpSender | undefined;
   let micPending = false;
   let deadline: ReturnType<typeof setTimeout> | undefined;
@@ -49,6 +54,7 @@ export function createConversation(
   let replyOutputTrack: MediaStreamTrack | undefined;
   let remoteAudio: HTMLAudioElement | undefined;
   const completedCalls = new Set<string>();
+  const diagnostics = observeConversation(callbacks.onDiagnostics, callbacks.wakeDetectedAt);
 
   function setReplyVolume(volume: number) {
     replyVolume = volume;
@@ -62,8 +68,10 @@ export function createConversation(
   function close() {
     if (signal.aborted) return;
     controller.abort();
+    diagnostics.close();
     clearTimeout(deadline);
     clearTimeout(disconnectDeadline);
+    wakeInput?.close();
     mic?.getTracks().forEach(track => track.stop());
     channel?.close();
     peer?.close();
@@ -153,6 +161,7 @@ export function createConversation(
       if (!record(args)) throw new Error();
       if (name === 'end_session') {
         ending = true;
+        wakeInput?.close();
         if (playing) {
           mic?.getTracks().forEach(track => track.stop());
           clearTimeout(deadline);
@@ -198,6 +207,7 @@ export function createConversation(
     let msg: unknown;
     try { msg = JSON.parse(event.data); } catch { return; }
     if (!record(msg)) return;
+    diagnostics.event(msg);
     if (ending) {
       if (msg.type === 'output_audio_buffer.stopped' || msg.type === 'output_audio_buffer.cleared') end();
       return;
@@ -262,9 +272,15 @@ export function createConversation(
     if (!signal.aborted && !ending) idle();
   }
 
-  async function start(useMic: boolean, firstText?: string, reply: ReplyOptions = {}) {
+  async function start(useMic: boolean, firstText?: string, reply: ReplyOptions = {}, handoff?: WakeHandoff) {
     let failure = 'Voice could not connect. Check your connection and try again.';
+    wakeInput = handoff;
     try {
+      if (handoff) {
+        const captureFailed = () => end(handoff.failure.reason?.message || 'Microphone disconnected. Tap Talk to retry.');
+        if (handoff.failure.aborted) { captureFailed(); return; }
+        handoff.failure.addEventListener('abort', captureFailed, { once: true, signal });
+      }
       deadline = setTimeout(() => end('Voice took too long to connect. Tap Talk to retry.'), 30_000);
       peer = new RTCPeerConnection();
       peer.ontrack = event => {
@@ -295,6 +311,7 @@ export function createConversation(
         }
         setReplyVolume(replyVolume);
         audio.srcObject = playback;
+        diagnostics.track(event.receiver, replyGain, audio);
         void audio.play().catch(() => end('Allow audio playback on this console, then tap Talk.'));
       };
       peer.onconnectionstatechange = () => {
@@ -314,7 +331,11 @@ export function createConversation(
         }
       };
       sender = peer.addTransceiver('audio', { direction: 'sendrecv' }).sender;
-      if (useMic) {
+      if (handoff) {
+        mic = handoff.stream;
+        await sender.replaceTrack(mic.getAudioTracks()[0]);
+        if (signal.aborted) return;
+      } else if (useMic) {
         failure = 'Allow microphone access in this browser, then tap Talk. You can also type a question.';
         await enableMicrophone();
         if (signal.aborted) return;
@@ -326,8 +347,10 @@ export function createConversation(
       channel.onmessage = event => { void onMessage(event).catch(() => end('Voice could not finish this turn.')); };
       channel.onopen = () => {
         if (signal.aborted) return;
+        handoff?.startSending();
         callbacks.onStatus(mic ? 'listening' : 'typing');
         callbacks.onReady();
+        diagnostics.ready();
         idle();
         if (firstText) sendText(firstText);
       };
@@ -337,6 +360,7 @@ export function createConversation(
       if (signal.aborted) return;
       const headers = new Headers({ 'Content-Type': 'application/sdp' });
       if (reply.voice) headers.set(VOICE_HEADER, reply.voice);
+      if (reply.turnTiming) headers.set(TURN_TIMING_HEADER, reply.turnTiming);
       if (reply.speed !== undefined && reply.speed !== DEFAULT_REPLY_SPEED) headers.set(SPEED_HEADER, String(reply.speed));
       const answer = await fetch('/api/voice/session', { method: 'POST', headers, body: offer.sdp, signal });
       if (!answer.ok) {

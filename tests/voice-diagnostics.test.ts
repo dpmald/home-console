@@ -1,0 +1,89 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { observeConversation, type VoiceDiagnostics } from '../lib/voice/diagnostics';
+
+function fixture(wakeDetectedAt?: number) {
+  let time = 0;
+  let latest: VoiceDiagnostics = { interruptions: 0 };
+  const observer = observeConversation(value => { latest = value; }, wakeDetectedAt, () => time);
+  return { observer, at: (ms: number) => { time = ms; }, latest: () => latest };
+}
+
+const vadEvent = (type: string, silence_duration_ms?: number) => ({
+  type: 'session.updated',
+  session: { audio: { input: { turn_detection: { type, silence_duration_ms } } } },
+});
+
+test('voice diagnostics time a wake and a spoken turn using the negotiated silence duration', () => {
+  const f = fixture(10);
+  f.at(660);
+  f.observer.ready();
+  f.observer.event(vadEvent('server_vad', 500));
+  f.at(1000);
+  f.observer.event({ type: 'input_audio_buffer.speech_stopped' });
+  f.at(1200);
+  f.observer.event({ type: 'output_audio_buffer.started' });
+  assert.equal(f.latest().wakeToReadyMs, 650);
+  assert.equal(f.latest().replyStreamMs, 700);
+  assert.equal(f.latest().localAudioMs, undefined);
+  f.observer.event({ type: 'output_audio_buffer.cleared' });
+  assert.equal(f.latest().interruptions, 1);
+  f.observer.close();
+});
+
+test('semantic turn timing uses the observed endpoint and requires a spoken turn', () => {
+  const f = fixture();
+  f.observer.ready();
+  f.observer.event(vadEvent('server_vad', 700));
+  f.observer.event(vadEvent('semantic_vad'));
+  f.observer.event({ type: 'output_audio_buffer.started' });
+  assert.equal(f.latest().replyStreamMs, undefined);
+  f.at(1250);
+  f.observer.event({ type: 'input_audio_buffer.speech_stopped' });
+  f.at(1550);
+  f.observer.event({ type: 'output_audio_buffer.started' });
+  assert.equal(f.latest().wakeToReadyMs, undefined);
+  assert.equal(f.latest().replyStreamMs, 300);
+  assert.equal(f.latest().silenceWindowMs, undefined);
+  f.observer.close();
+});
+
+test('local audio may arrive before the stream event; absent network counters stay unavailable', async () => {
+  const f = fixture();
+  let level = 0;
+  const analyser = {
+    context: { state: 'running' },
+    getFloatTimeDomainData: (levels: Float32Array) => levels.fill(level),
+    disconnect() {},
+  };
+  const source = { context: { createAnalyser: () => analyser }, connect() {} } as unknown as AudioNode;
+  const player = { paused: false, muted: false } as HTMLAudioElement;
+  const receiver = { getStats: async () => [
+    { type: 'outbound-rtp', kind: 'audio', packetsLost: 99 },
+    { type: 'inbound-rtp', kind: 'audio', packetsLost: 2, concealedSamples: 480 },
+  ] } as unknown as RTCRtpReceiver;
+  try {
+    f.observer.track(receiver, source, player);
+    await Promise.resolve();
+    assert.equal(f.latest().packetsLost, 2);
+    assert.equal(f.latest().concealedSamples, 480);
+    assert.equal(f.latest().packetsDiscarded, undefined);
+    f.observer.event(vadEvent('server_vad', 700));
+    f.at(1000);
+    f.observer.event({ type: 'input_audio_buffer.speech_stopped' });
+    f.at(1030);
+    level = 0.2;
+    await new Promise(resolve => setTimeout(resolve, 40));
+    assert.equal(f.latest().localAudioMs, undefined);
+    f.at(1060);
+    f.observer.event({ type: 'output_audio_buffer.started' });
+    assert.equal(f.latest().localAudioMs, 730);
+    assert.equal(f.latest().replyStreamMs, 760);
+    // Local audio still contains a previous reply even though its stream ended.
+    f.observer.event({ type: 'output_audio_buffer.stopped' });
+    f.observer.event({ type: 'input_audio_buffer.speech_started' });
+    f.observer.event({ type: 'input_audio_buffer.speech_stopped' });
+    f.observer.event({ type: 'output_audio_buffer.started' });
+    assert.equal(f.latest().localAudioMs, undefined);
+  } finally { f.observer.close(); }
+});

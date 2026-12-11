@@ -2,11 +2,13 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { openKitchen } from './helpers/kiosk-browser.mjs';
+import { prepareHandoffAudio } from './helpers/voice-handoff-audio.mjs';
 
-test('Hey Kitchen handles follow-ups and a brief disconnect in the same conversation', async t => {
+test('one-breath Hey Kitchen audio, follow-ups and transient disconnect use the same conversation', async t => {
   const page = await openKitchen(t, { viewport: { width: 1920, height: 1080 } });
   await page.clock.install();
-  const wakeAudio = readFileSync('tests/fixtures/voice-wake/hey-kitchen.wav').toString('base64');
+  const wakeAudio = readFileSync('tests/fixtures/voice-wake/hey-kitchen-quick.wav').toString('base64');
+  const commandAudio = readFileSync('tests/fixtures/voice-wake/set-a-ten-minute-timer.wav').toString('base64');
   // Synthetic device audio, with real browser media tracks, acoustic model and WebRTC transport.
   await page.evaluate(() => {
     const tracks = [];
@@ -29,36 +31,33 @@ test('Hey Kitchen handles follow-ups and a brief disconnect in the same conversa
       return dest.stream;
     };
     window.voiceFixture = {
-      tracks, messages, peers: [], audio, channel: null,
+      tracks, messages, microphones, peers: [], audio, channel: null,
       createProviderPeer: () => new NativePeer(),
       setConnectionState(state) {
         Object.defineProperty(clientPeer, 'connectionState', { configurable: true, value: state });
         clientPeer.dispatchEvent(new Event('connectionstatechange'));
       },
-      async speak(base64) {
-        const bytes = Uint8Array.from(atob(base64), c => c.charCodeAt(0));
-        const source = audio.createBufferSource();
-        source.buffer = await audio.decodeAudioData(bytes.buffer);
-        source.connect(microphones.at(-1));
-        source.start();
-      },
     };
   });
+  await page.evaluate(prepareHandoffAudio, { wake: wakeAudio, command: commandAudio });
   let sessions = 0;
   const replyOptions = [];
   await page.route('**/api/voice/session', async route => {
     sessions++;
     const headers = route.request().headers();
-    replyOptions.push({ voice: headers['x-kitchen-reply-voice'], speed: headers['x-kitchen-reply-speed'] });
+    replyOptions.push({ voice: headers['x-kitchen-reply-voice'], speed: headers['x-kitchen-reply-speed'],
+      timing: headers['x-kitchen-turn-timing'] });
     const sdp = await page.evaluate(async offer => {
       const f = window.voiceFixture;
       const peer = f.createProviderPeer();
       f.peers.push(peer);
+      if (f.peers.length === 1) peer.ontrack = event => f.observeProviderAudio(event.track);
       const output = f.audio.createMediaStreamDestination();
       const oscillator = f.audio.createOscillator();
-      oscillator.connect(output);
+      f.replyLevel = f.audio.createGain();
+      oscillator.connect(f.replyLevel).connect(output);
       oscillator.start();
-      oscillator.stop(f.audio.currentTime + 30);
+      oscillator.stop(f.audio.currentTime + 120);
       peer.ondatachannel = ({ channel }) => {
         f.channel = channel;
         channel.onmessage = event => f.messages.push(JSON.parse(event.data));
@@ -71,6 +70,9 @@ test('Hey Kitchen handles follow-ups and a brief disconnect in the same conversa
       if (peer.iceGatheringState !== 'complete') await new Promise(resolve => {
         peer.onicegatheringstatechange = () => { if (peer.iceGatheringState === 'complete') resolve(); };
       });
+      // Withhold the SDP answer until every word of the first command has
+      // been spoken. Nothing on the incoming RTP stream can arrive until then.
+      if (f.peers.length === 1) await f.commandFinished;
       return peer.localDescription.sdp;
     }, route.request().postData());
     await route.fulfill({ contentType: 'application/sdp', body: sdp });
@@ -94,25 +96,41 @@ test('Hey Kitchen handles follow-ups and a brief disconnect in the same conversa
   const volume = dialog.getByRole('slider', { name: 'Reply volume' });
   const speed = dialog.getByRole('slider', { name: 'Reply speed' });
   const preset = dialog.getByRole('combobox', { name: 'Voice', exact: true });
+  const timing = dialog.getByRole('combobox', { name: 'Turn timing' });
 
   await launcher.click();
   assert.equal(await wake.getAttribute('aria-checked'), 'false');
   assert.equal(await volume.inputValue(), '25');
   assert.equal(await speed.inputValue(), '1');
   assert.equal(await preset.inputValue(), '');
+  assert.equal(await timing.inputValue(), 'standard');
   assert.equal(await page.evaluate(() => window.voiceFixture.tracks.length), 0);
   await wake.click();
   await dialog.getByText('Listening for “Hey Kitchen”').waitFor();
   await dialog.getByRole('button', { name: 'Close Kitchen voice' }).click();
   assert.equal(sessions, 0);
-  await page.evaluate(audio => window.voiceFixture.speak(audio), wakeAudio);
-  await dialog.getByRole('heading', { name: 'Listening' }).waitFor();
+  await page.evaluate(() => window.voiceFixture.sayFullCommand());
+  try {
+    await dialog.getByRole('heading', { name: 'Listening' }).waitFor({ timeout: 15000 });
+  } catch (error) {
+    const state = await page.evaluate(() => ({
+      microphones: window.voiceFixture.tracks.map(track => track.readyState),
+      status: document.querySelector('[role=dialog] [role=status]')?.textContent,
+      heading: document.querySelector('[role=dialog] h2')?.textContent,
+    }));
+    throw new Error(`Continuous wake failed; ${sessions} session request(s), device ${JSON.stringify(state)}`, { cause: error });
+  }
   assert.equal(sessions, 1);
-  assert.deepEqual(replyOptions[0], { voice: undefined, speed: undefined });
+  assert.deepEqual(replyOptions[0], { voice: undefined, speed: undefined, timing: undefined });
   await preset.selectOption('cedar');
+  await timing.selectOption('quick');
   for (let step = 0; step < 3; step++) await speed.press('ArrowLeft');
   assert.equal(await speed.inputValue(), '0.85');
-  assert.deepEqual(await page.evaluate(() => window.voiceFixture.tracks.map(t => t.readyState)), ['ended', 'live']);
+  assert.deepEqual(await page.evaluate(() => window.voiceFixture.tracks.map(t => t.readyState)), ['live']);
+  await page.waitForFunction(() => window.voiceFixture.receivedMarkers.includes(3), undefined, { timeout: 8000 });
+  await page.evaluate(() => window.voiceFixture.sayFollowUp());
+  await page.waitForFunction(() => window.voiceFixture.receivedMarkers.includes(4), undefined, { timeout: 8000 });
+  assert.deepEqual(await page.evaluate(() => window.voiceFixture.receivedMarkers), [1, 2, 3, 4]);
 
   await page.waitForFunction(() => [...document.querySelectorAll('audio')].some(audio => audio.srcObject));
   await page.evaluate(() => {
@@ -139,7 +157,7 @@ test('Hey Kitchen handles follow-ups and a brief disconnect in the same conversa
 
   await page.evaluate(() => window.voiceFixture.setConnectionState('disconnected'));
   await dialog.getByRole('button', { name: 'End conversation' }).waitFor();
-  assert.equal(await page.evaluate(() => window.voiceFixture.tracks[1].readyState), 'live');
+  assert.equal(await page.evaluate(() => window.voiceFixture.tracks[0].readyState), 'live');
   await page.evaluate(() => window.voiceFixture.setConnectionState('connected'));
   await page.clock.fastForward(5000);
 
@@ -162,10 +180,26 @@ test('Hey Kitchen handles follow-ups and a brief disconnect in the same conversa
   await page.waitForFunction(() => document.documentElement.dataset.theme === 'light');
   await provider({ type: 'response.output_audio_transcript.done', transcript: 'Your pasta timer is running.' });
   await dialog.getByText('Your pasta timer is running.').waitFor();
+  await page.evaluate(() => { window.voiceFixture.replyLevel.gain.value = 0; });
+  await page.waitForFunction(() => window.measureReply() < 0.001);
+  await provider({ type: 'session.created', session: { audio: { input: {
+    turn_detection: { type: 'server_vad', silence_duration_ms: 700 },
+  } } } });
+  await provider({ type: 'input_audio_buffer.speech_stopped' });
   await provider({ type: 'output_audio_buffer.started' });
   await dialog.getByRole('heading', { name: 'Speaking' }).waitFor();
+  await page.evaluate(() => { window.voiceFixture.replyLevel.gain.value = 1; });
+  const diagnostics = dialog.locator('details').filter({ hasText: 'Voice diagnostics' });
+  await diagnostics.locator('summary').click();
+  const metric = label => diagnostics.locator('dt', { hasText: label }).locator('+ dd');
+  assert.match(await metric('Wake to ready').textContent(), /^\d+ ms$/);
+  await metric('Speech end to local audio').filter({ hasText: /\d+ ms/ }).waitFor();
+  assert.ok(parseInt(await metric('Speech end to reply stream').textContent(), 10) >= 700);
   await provider({ type: 'input_audio_buffer.speech_started' });
   await dialog.getByRole('heading', { name: 'Listening' }).waitFor();
+  await provider({ type: 'output_audio_buffer.cleared' });
+  await metric('Speech interruptions').filter({ hasText: /^1$/ }).waitFor();
+  await diagnostics.locator('summary').click();
   assert.equal(sessions, 1);
 
   await tool('grocery1', 'add_grocery_items', { items: [{ name: 'synthetic test item' }] });
@@ -173,7 +207,7 @@ test('Hey Kitchen handles follow-ups and a brief disconnect in the same conversa
   await tool('end1', 'end_session', {});
   await dialog.waitFor({ state: 'hidden' });
   await dock.getByRole('button', { name: 'Hey Kitchen on' }).waitFor();
-  assert.deepEqual(await page.evaluate(() => window.voiceFixture.tracks.map(t => t.readyState)), ['ended', 'ended', 'live']);
+  assert.deepEqual(await page.evaluate(() => window.voiceFixture.tracks.map(t => t.readyState)), ['ended', 'live']);
 
   await launcher.click();
   await wake.click();
@@ -184,8 +218,8 @@ test('Hey Kitchen handles follow-ups and a brief disconnect in the same conversa
   await dialog.getByRole('button', { name: 'Send' }).click();
   await page.waitForFunction(() => window.voiceFixture.messages.some(m => m.item?.content?.[0]?.text === 'Show my timers'));
   assert.equal(sessions, 2);
-  assert.deepEqual(replyOptions[1], { voice: 'cedar', speed: '0.85' });
-  assert.equal(await page.evaluate(() => window.voiceFixture.tracks.length), 3);
+  assert.deepEqual(replyOptions[1], { voice: 'cedar', speed: '0.85', timing: 'quick' });
+  assert.equal(await page.evaluate(() => window.voiceFixture.tracks.length), 2);
   await page.setViewportSize({ width: 390, height: 844 });
   const panel = await dialog.boundingBox();
   assert.ok(panel.x >= 0 && panel.x + panel.width <= 390 && panel.y >= 0 && panel.y + panel.height <= 844);
@@ -201,6 +235,7 @@ test('Hey Kitchen handles follow-ups and a brief disconnect in the same conversa
   await launcher.click();
   assert.equal(await volume.inputValue(), '10');
   assert.equal(await preset.inputValue(), 'cedar');
+  assert.equal(await timing.inputValue(), 'quick');
   assert.equal(await speed.inputValue(), '0.85');
 });
 
@@ -232,4 +267,55 @@ test('failed connection preserves a typed question and late mic permission canno
   await page.evaluate(() => window.grantTestMic());
   await page.waitForFunction(() => window.lateTrack.readyState === 'ended');
   assert.equal(await dialog.isVisible(), false);
+});
+
+test('closing or failing during wake handoff releases the original microphone', async t => {
+  const page = await openKitchen(t, { viewport: { width: 1280, height: 720 } });
+  const wake = readFileSync('tests/fixtures/voice-wake/hey-kitchen-quick.wav').toString('base64');
+  await page.evaluate(async base64 => {
+    const context = new AudioContext();
+    const wakeWord = await context.decodeAudioData(Uint8Array.from(atob(base64), c => c.charCodeAt(0)).buffer);
+    window.testMics = [];
+    navigator.mediaDevices.getUserMedia = async () => {
+      await context.resume();
+      const input = context.createMediaStreamDestination();
+      window.testMics.push(input);
+      return input.stream;
+    };
+    window.wakeKitchen = () => {
+      const source = context.createBufferSource();
+      source.buffer = wakeWord;
+      source.connect(window.testMics.at(-1));
+      source.start();
+    };
+  }, wake);
+  const launcher = page.locator('.hearth-dock').getByRole('button', { name: /Kitchen voice|Hey Kitchen on/ });
+  const dialog = page.getByRole('dialog');
+  let allowAnswer;
+  const holdFirstAnswer = new Promise(resolve => { allowAnswer = resolve; });
+  let attempts = 0;
+  await page.route('**/api/voice/session', async route => {
+    if (++attempts === 1) await holdFirstAnswer;
+    await route.fulfill({ status: 503, body: '{}' });
+  });
+  await launcher.click();
+  await dialog.getByRole('switch', { name: 'Hands-free wake' }).click();
+  await dialog.getByText('Listening for “Hey Kitchen”').waitFor();
+  async function beginHandoff() {
+    const pending = page.waitForRequest('**/api/voice/session');
+    await page.evaluate(() => window.wakeKitchen());
+    await pending;
+  }
+  await beginHandoff();
+  await dialog.getByRole('button', { name: 'Close Kitchen voice' }).click();
+  allowAnswer();
+  await launcher.filter({ hasText: /Hey Kitchen on/ }).waitFor();
+  const trackStates = () => page.evaluate(() => window.testMics.map(mic => mic.stream.getAudioTracks()[0].readyState));
+  assert.deepEqual(await trackStates(), ['ended', 'live']);
+  assert.equal(await dialog.isVisible(), false);
+
+  await beginHandoff();
+  await dialog.getByText(/Kitchen voice is unavailable/).waitFor();
+  assert.deepEqual(await trackStates(), ['ended', 'ended']);
+  assert.equal(attempts, 2);
 });
