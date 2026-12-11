@@ -21,6 +21,7 @@ const groceryProperties = {
 };
 
 export const VOICE_TOOLS = [
+  fn('get_current_time', 'Read the current local date and time from the Home Console clock in the family timezone. Call for every question about the current time, including follow-ups.'),
   fn('post_developer_feedback', "Post a Home Console bug or feature request to the Slack backlog, labeled for Warren’s Codex or Daniela’s Gemini. Confirm the intended message with the speaker first. Success means the backlog post reached Slack.", {
     recipient: { type: 'string', enum: ['codex', 'gemini'] },
     kind: { type: 'string', enum: ['bug', 'feature'] },

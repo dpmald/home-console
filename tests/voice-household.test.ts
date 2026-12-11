@@ -7,6 +7,7 @@ import { kitchenOverview, matchVoiceTarget, scheduleWindow } from '../lib/voice/
 import { voicePage } from '../lib/voice/request';
 import { demoKitchenState } from '../lib/demo';
 import { controlSpotify } from '../lib/spotify';
+import { TZ, zonedTimeToUtc } from '../lib/time';
 
 function environment(t: TestContext, values: Record<string, string | undefined>) {
   for (const [key, value] of Object.entries(values)) {
@@ -114,24 +115,45 @@ test('session advertises board and household tools, and synthetic sessions exclu
     HOME_CONSOLE_BETA_DEPLOYMENT: undefined,
   });
   let names: string[] = [];
+  let instructions = '';
   t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
     assert.equal(url, 'https://api.openai.com/v1/realtime/calls');
     const body = init.body as FormData;
     assert.equal(body.get('sdp'), 'synthetic offer');
     const config = JSON.parse(String(body.get('session')));
     names = config.tools.map((tool: { name: string }) => tool.name);
+    instructions = config.instructions;
     return new Response('synthetic answer', { status: 200 });
   });
   const connect = () => createSession(request('/api/voice/session', 'synthetic offer', 'application/sdp'));
   assert.equal((await connect()).status, 200);
-  for (const name of ['get_console_context', 'get_today_overview', 'show_console_view', 'show_recipe_view', 'set_console_theme', 'control_recipe_step', 'control_timer', 'get_schedule', 'plan_fridge_meal', 'get_grocery_requests', 'post_developer_feedback']) {
+  for (const name of ['get_current_time', 'get_console_context', 'get_today_overview', 'show_console_view', 'show_recipe_view', 'set_console_theme', 'control_recipe_step', 'control_timer', 'get_schedule', 'plan_fridge_meal', 'get_grocery_requests', 'post_developer_feedback']) {
     assert.ok(names.includes(name), name);
   }
+  assert.match(instructions, /Use English by default.*only if the speaker explicitly asks/);
+  assert.match(instructions, /call get_current_time on every request.*Wait for the tool result/);
   process.env.HOME_CONSOLE_GROCERY_DEVELOPMENT = '1';
   assert.equal((await connect()).status, 200);
   assert.ok(names.includes('get_console_context') && names.includes('add_grocery_items'));
   for (const name of ['get_schedule', 'set_dinner', 'post_to_slack', 'control_spotify', 'play_npr', 'post_developer_feedback']) assert.ok(!names.includes(name), name);
   assert.equal((await voiceTool('get_schedule')).status, 400);
+});
+
+test('the voice clock reads the current family time again on each call', async (t) => {
+  environment(t, {
+    KIOSK_ACCESS_TOKEN: 'synthetic-kiosk', HOME_CONSOLE_GROCERY_DEVELOPMENT: undefined,
+    HOME_CONSOLE_BETA_DEPLOYMENT: undefined,
+  });
+  t.mock.timers.enable({ apis: ['Date'], now: zonedTimeToUtc('2026-12-10', 21, 59) });
+  const readClock = async () => {
+    const response = await voiceTool('get_current_time');
+    assert.equal(response.status, 200);
+    return (await response.json()).result;
+  };
+  assert.deepEqual(await readClock(), { ok: true, local_time: '9:59 PM', local_date: '2026-12-10', timezone: TZ });
+  t.mock.timers.setTime(zonedTimeToUtc('2026-12-11', 0, 1).getTime());
+  assert.deepEqual(await readClock(), { ok: true, local_time: '12:01 AM', local_date: '2026-12-11', timezone: TZ });
+  assert.equal((await voiceTool('get_current_time', { local_time: '3:45 PM' })).status, 400);
 });
 
 test('grocery cancellation carries the exact revision and verifies the changed row', async (t) => {

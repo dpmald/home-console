@@ -19,8 +19,13 @@ function record(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value);
 }
 
-/** Owns one peer, its microphone and the requests made during one conversation. */
-export function createConversation(audio: HTMLAudioElement, callbacks: Callbacks) {
+/** Owns one peer, its media and the requests made during one conversation. */
+export function createConversation(
+  audio: HTMLAudioElement,
+  callbacks: Callbacks,
+  audioContext: AudioContext | null,
+  initialVolume: number,
+) {
   const controller = new AbortController();
   const signal = controller.signal;
   let peer: RTCPeerConnection | undefined;
@@ -34,7 +39,21 @@ export function createConversation(audio: HTMLAudioElement, callbacks: Callbacks
   let playing = false;
   let hearingSpeech = false;
   let ending = false;
+  let replyVolume = initialVolume;
+  let replySource: MediaStreamAudioSourceNode | undefined;
+  let replyGain: GainNode | undefined;
+  let replyOutputTrack: MediaStreamTrack | undefined;
+  let remoteAudio: HTMLAudioElement | undefined;
   const completedCalls = new Set<string>();
+
+  function setReplyVolume(volume: number) {
+    replyVolume = volume;
+    if (replyGain && audioContext) {
+      replyGain.gain.setTargetAtTime(volume, audioContext.currentTime, 0.025);
+    }
+    audio.volume = replyGain ? 1 : volume;
+    audio.muted = volume === 0;
+  }
 
   function close() {
     if (signal.aborted) return;
@@ -45,6 +64,13 @@ export function createConversation(audio: HTMLAudioElement, callbacks: Callbacks
     peer?.close();
     audio.pause();
     audio.srcObject = null;
+    replySource?.disconnect();
+    replyGain?.disconnect();
+    replyOutputTrack?.stop();
+    if (remoteAudio) {
+      remoteAudio.pause();
+      remoteAudio.srcObject = null;
+    }
   }
 
   function end(message?: string) {
@@ -237,8 +263,33 @@ export function createConversation(audio: HTMLAudioElement, callbacks: Callbacks
       deadline = setTimeout(() => end('Voice took too long to connect. Tap Talk to retry.'), 30_000);
       peer = new RTCPeerConnection();
       peer.ontrack = event => {
-        if (signal.aborted) return;
-        audio.srcObject = event.streams[0] ?? new MediaStream([event.track]);
+        if (signal.aborted || event.track.kind !== 'audio') return;
+        const stream = new MediaStream([event.track]);
+        let playback = stream;
+        if (audioContext?.state === 'running') {
+          // Attenuate the stream itself so platforms that ignore element.volume can still play softly.
+          try {
+            replySource = audioContext.createMediaStreamSource(stream);
+            replyGain = audioContext.createGain();
+            replyGain.gain.value = replyVolume;
+            const output = audioContext.createMediaStreamDestination();
+            replySource.connect(replyGain).connect(output);
+            playback = output.stream;
+            replyOutputTrack = output.stream.getAudioTracks()[0];
+            // Chromium needs an active media sink on the unprocessed WebRTC track to feed Web Audio.
+            remoteAudio = new Audio();
+            remoteAudio.muted = true;
+            remoteAudio.srcObject = stream;
+            void remoteAudio.play().catch(() => {});
+          } catch {
+            replySource?.disconnect();
+            replyGain?.disconnect();
+            replySource = undefined;
+            replyGain = undefined;
+          }
+        }
+        setReplyVolume(replyVolume);
+        audio.srcObject = playback;
         void audio.play().catch(() => end('Allow audio playback on this console, then tap Talk.'));
       };
       peer.onconnectionstatechange = () => {
@@ -281,5 +332,5 @@ export function createConversation(audio: HTMLAudioElement, callbacks: Callbacks
     }
   }
 
-  return { start, close, sendText, enableMicrophone };
+  return { start, close, sendText, enableMicrophone, setReplyVolume };
 }

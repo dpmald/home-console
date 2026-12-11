@@ -22,7 +22,8 @@ const inventoryMatch = (items: BacklogItem[], name: string) => matchVoiceTarget(
   (b) => b.recipe_or_item_name, (b) => `${b.recipe_or_item_name} (${b.location}, ${b.delivery_date})`);
 
 export async function executeVoiceTool(name: string, args: Record<string, unknown>) {
-  const date = todayISO();
+  const now = new Date();
+  const date = todayISO(now);
   const result = (body: unknown, touchedDinner = false) => ({ result: body, touchedDinner });
   const invalid = () => result({ ok: false, error: 'Invalid arguments.' });
   const clarify = (choices: { ref: string; label: string }[]) => result({
@@ -31,6 +32,9 @@ export async function executeVoiceTool(name: string, args: Record<string, unknow
   });
 
   switch (name) {
+    case 'get_current_time':
+      return result({ ok: true, local_time: fmtTime(now), local_date: date, timezone: TZ });
+
     case 'get_today_overview':
       return result(kitchenOverview(await getKitchenState(date)));
 

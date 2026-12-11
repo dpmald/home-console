@@ -37,11 +37,19 @@ test('Hey Kitchen starts one conversation, handles follow-ups and returns to loc
       const f = window.voiceFixture;
       const peer = new RTCPeerConnection();
       f.peers.push(peer);
+      const output = f.audio.createMediaStreamDestination();
+      const oscillator = f.audio.createOscillator();
+      oscillator.connect(output);
+      oscillator.start();
+      oscillator.stop(f.audio.currentTime + 30);
       peer.ondatachannel = ({ channel }) => {
         f.channel = channel;
         channel.onmessage = event => f.messages.push(JSON.parse(event.data));
       };
       await peer.setRemoteDescription({ type: 'offer', sdp: offer });
+      const transceiver = peer.getTransceivers().find(item => item.receiver.track.kind === 'audio');
+      transceiver.direction = 'sendrecv';
+      await transceiver.sender.replaceTrack(output.stream.getAudioTracks()[0]);
       await peer.setLocalDescription(await peer.createAnswer());
       if (peer.iceGatheringState !== 'complete') await new Promise(resolve => {
         peer.onicegatheringstatechange = () => { if (peer.iceGatheringState === 'complete') resolve(); };
@@ -66,9 +74,11 @@ test('Hey Kitchen starts one conversation, handles follow-ups and returns to loc
   const launcher = dock.getByRole('button', { name: /Kitchen voice|Hey Kitchen on/i });
   const dialog = page.getByRole('dialog');
   const wake = dialog.getByRole('switch', { name: 'Hands-free wake' });
+  const volume = dialog.getByRole('slider', { name: 'Reply volume' });
 
   await launcher.click();
   assert.equal(await wake.getAttribute('aria-checked'), 'false');
+  assert.equal(await volume.inputValue(), '25');
   assert.equal(await page.evaluate(() => window.voiceFixture.tracks.length), 0);
   await wake.click();
   await dialog.getByText('Listening for “Hey Kitchen”').waitFor();
@@ -78,6 +88,29 @@ test('Hey Kitchen starts one conversation, handles follow-ups and returns to loc
   await dialog.getByRole('heading', { name: 'Listening' }).waitFor();
   assert.equal(sessions, 1);
   assert.deepEqual(await page.evaluate(() => window.voiceFixture.tracks.map(t => t.readyState)), ['ended', 'live']);
+
+  await page.waitForFunction(() => [...document.querySelectorAll('audio')].some(audio => audio.srcObject));
+  await page.evaluate(() => {
+    const reply = [...document.querySelectorAll('audio')].find(element => element.srcObject);
+    const context = window.voiceFixture.audio;
+    const analyser = context.createAnalyser();
+    const silent = context.createGain();
+    silent.gain.value = 0;
+    context.createMediaStreamSource(reply.srcObject).connect(analyser).connect(silent).connect(context.destination);
+    const samples = new Float32Array(analyser.fftSize);
+    window.measureReply = () => {
+      analyser.getFloatTimeDomainData(samples);
+      return Math.sqrt(samples.reduce((sum, value) => sum + value ** 2, 0) / samples.length);
+    };
+  });
+  await page.waitForFunction(() => window.measureReply() > 0.035 && window.measureReply() < 0.25, undefined, { timeout: 8000 });
+  await volume.press('Home');
+  assert.equal(await volume.getAttribute('aria-valuetext'), 'Muted');
+  await page.waitForFunction(() => window.measureReply() < 0.005, undefined, { timeout: 8000 });
+  await volume.press('ArrowRight');
+  await volume.press('ArrowRight');
+  assert.equal(await volume.inputValue(), '10');
+  await page.waitForFunction(() => window.measureReply() > 0.02, undefined, { timeout: 8000 });
 
   await tool('timer1', 'set_timer', { seconds: 75, label: 'Pasta' });
   assert.equal((await result('timer1')).ok, true);
@@ -126,6 +159,10 @@ test('Hey Kitchen starts one conversation, handles follow-ups and returns to loc
   assert.ok(panel.x >= 0 && panel.x + panel.width <= 390 && panel.y >= 0 && panel.y + panel.height <= 844);
   await dialog.getByRole('button', { name: 'End conversation' }).click();
   assert.equal(await page.evaluate(() => localStorage.getItem('home-console.wake.enabled')), '0');
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await page.reload();
+  await launcher.click();
+  assert.equal(await volume.inputValue(), '10');
 });
 
 test('failed connection preserves a typed question and late mic permission cannot reopen a closed conversation', async t => {
