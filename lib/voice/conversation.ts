@@ -1,5 +1,6 @@
 import { CLIENT_TOOL_NAMES } from './tools';
 import { voiceResultSucceeded } from './request';
+import { DEFAULT_REPLY_SPEED, VOICE_HEADER, SPEED_HEADER, type ReplyOptions } from './reply-options';
 
 export type ConversationStatus = 'connecting' | 'listening' | 'typing' | 'speaking';
 export type VoiceClientTool = (name: string, args: Record<string, unknown>) => unknown | Promise<unknown>;
@@ -257,7 +258,7 @@ export function createConversation(
     if (!signal.aborted && !ending) idle();
   }
 
-  async function start(useMic: boolean, firstText?: string) {
+  async function start(useMic: boolean, firstText?: string, reply: ReplyOptions = {}) {
     let failure = 'Voice could not connect. Check your connection and try again.';
     try {
       deadline = setTimeout(() => end('Voice took too long to connect. Tap Talk to retry.'), 30_000);
@@ -317,9 +318,10 @@ export function createConversation(
       if (signal.aborted) return;
       await peer.setLocalDescription(offer);
       if (signal.aborted) return;
-      const answer = await fetch('/api/voice/session', {
-        method: 'POST', headers: { 'Content-Type': 'application/sdp' }, body: offer.sdp, signal,
-      });
+      const headers = new Headers({ 'Content-Type': 'application/sdp' });
+      if (reply.voice) headers.set(VOICE_HEADER, reply.voice);
+      if (reply.speed !== undefined && reply.speed !== DEFAULT_REPLY_SPEED) headers.set(SPEED_HEADER, String(reply.speed));
+      const answer = await fetch('/api/voice/session', { method: 'POST', headers, body: offer.sdp, signal });
       if (!answer.ok) {
         if (answer.status === 401 || answer.status === 403) failure = 'Unlock this console to use Kitchen voice.';
         if (answer.status === 503) failure = 'Kitchen voice is unavailable. Check the console’s Realtime configuration and connection.';

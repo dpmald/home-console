@@ -2,11 +2,14 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createConversation, type ConversationStatus, type VoiceClientTool } from '@/lib/voice/conversation';
+import { DEFAULT_REPLY_SPEED, MAX_REPLY_SPEED, MIN_REPLY_SPEED, REPLY_VOICES,
+  isReplySpeed, isReplyVoice, type ReplyOptions } from '@/lib/voice/reply-options';
 import { startWakeListener } from '@/lib/voice/wake';
 import styles from './VoiceOrb.module.css';
 
 const WAKE_PREFERENCE = 'home-console.wake.enabled';
 const VOLUME_PREFERENCE = 'home-console.voice.volume';
+const REPLY_PREFERENCE = 'home-console.voice.reply-options';
 const DEFAULT_VOLUME = 25;
 type WakeStatus = 'off' | 'starting' | 'armed' | 'error';
 
@@ -42,6 +45,7 @@ export function VoiceOrb(props: Props) {
   const title = useRef<HTMLHeadingElement>(null);
   const tone = useRef<AudioContext | null>(null);
   const volume = useRef(DEFAULT_VOLUME);
+  const replyOptions = useRef<ReplyOptions>({});
   const call = useRef<ReturnType<typeof createConversation> | null>(null);
   const detector = useRef<AbortController | null>(null);
   const wantsWake = useRef(false);
@@ -55,6 +59,7 @@ export function VoiceOrb(props: Props) {
   const [issue, setIssue] = useState('');
   const [draft, setDraft] = useState('');
   const [replyVolume, setReplyVolume] = useState(DEFAULT_VOLUME);
+  const [reply, setReply] = useState<ReplyOptions>({});
 
   function unlockSound() {
     try {
@@ -111,7 +116,7 @@ export function VoiceOrb(props: Props) {
       },
     }, tone.current, volume.current / 100);
     call.current = session;
-    void session.start(useMic, firstText);
+    void session.start(useMic, firstText, replyOptions.current);
   }, [pauseWake]);
 
   const arm = useCallback(() => {
@@ -145,6 +150,12 @@ export function VoiceOrb(props: Props) {
         volume.current = Number(saved);
         setReplyVolume(volume.current);
       }
+      const options = JSON.parse(localStorage.getItem(REPLY_PREFERENCE) ?? '{}');
+      replyOptions.current = {
+        voice: isReplyVoice(options?.voice) ? options.voice : undefined,
+        speed: isReplySpeed(options?.speed) ? options.speed : undefined,
+      };
+      setReply(replyOptions.current);
     } catch { /* Private mode. */ }
     setEnabled(wantsWake.current);
     arm();
@@ -231,6 +242,13 @@ export function VoiceOrb(props: Props) {
     try { localStorage.setItem(VOLUME_PREFERENCE, String(value)); } catch { /* This tab still works. */ }
   }
 
+  function changeReplyOptions(value: ReplyOptions) {
+    replyOptions.current = value;
+    setReply(value);
+    try { localStorage.setItem(REPLY_PREFERENCE, JSON.stringify(value)); } catch { /* This tab still works. */ }
+  }
+
+  const replySpeed = reply.speed ?? DEFAULT_REPLY_SPEED;
   const live = status !== 'idle';
   const heading = { idle: 'Kitchen voice', connecting: 'Connecting…', listening: 'Listening',
     speaking: 'Speaking', typing: 'Ready for your question' }[status];
@@ -274,6 +292,26 @@ export function VoiceOrb(props: Props) {
           onChange={event => changeReplyVolume(event.currentTarget.valueAsNumber)} />
         <span aria-hidden="true">{replyVolume}%</span>
       </div>
+      <fieldset className={styles.replyOptions}>
+        <legend>Next conversation</legend>
+        <div className={styles.voiceOption}>
+          <label htmlFor="kitchen-reply-voice">Voice</label>
+          <select id="kitchen-reply-voice" value={reply.voice ?? ''} onChange={event => {
+            const voice = event.currentTarget.value;
+            changeReplyOptions({ ...reply, voice: isReplyVoice(voice) ? voice : undefined });
+          }}>
+            <option value="">Console default</option>
+            {REPLY_VOICES.map(voice => <option key={voice} value={voice}>{voice[0].toUpperCase() + voice.slice(1)}</option>)}
+          </select>
+        </div>
+        <div className={styles.volume}>
+          <label htmlFor="kitchen-reply-speed">Reply speed</label>
+          <input id="kitchen-reply-speed" type="range" min={MIN_REPLY_SPEED} max={MAX_REPLY_SPEED} step={0.05}
+            value={replySpeed} aria-valuetext={`${replySpeed} times normal speed`}
+            onChange={event => changeReplyOptions({ ...reply, speed: event.currentTarget.valueAsNumber })} />
+          <span aria-hidden="true">{replySpeed}×</span>
+        </div>
+      </fieldset>
       <div className={styles.setting}>
         <div>
           <strong>Hands-free wake</strong>

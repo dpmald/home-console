@@ -1,14 +1,15 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { CLIENT_TOOL_NAMES, GROCERY_VOICE_TOOL_NAMES, VOICE_TOOLS } from '@/lib/voice/tools';
+import { isReplyVoice, isReplySpeed, VOICE_HEADER, SPEED_HEADER, type ReplyOptions } from '@/lib/voice/reply-options';
 import { fmtDay, todayISO, TZ } from '@/lib/time';
 import { requireKioskRequest } from '@/lib/kiosk-auth';
 import { readBoundedBody, RequestBodyError } from '@/lib/request-body';
 
 export const dynamic = 'force-dynamic';
 
-function buildSessionConfig() {
+function buildSessionConfig(options: ReplyOptions) {
   const model = process.env.OPENAI_REALTIME_MODEL || 'gpt-realtime-2.1';
-  const voice = process.env.OPENAI_REALTIME_VOICE || 'marin';
+  const voice = options.voice ?? (process.env.OPENAI_REALTIME_VOICE || 'marin');
   const today = todayISO();
   const groceryDevelopment = process.env.HOME_CONSOLE_GROCERY_DEVELOPMENT === '1';
   const instructions = [
@@ -35,7 +36,7 @@ function buildSessionConfig() {
     instructions,
     audio: {
       input: { noise_reduction: { type: 'far_field' }, turn_detection: { type: 'server_vad', silence_duration_ms: 700, interrupt_response: true } },
-      output: { voice },
+      output: { voice, speed: options.speed },
     },
     tools: groceryDevelopment
       ? VOICE_TOOLS.filter((tool) => GROCERY_VOICE_TOOL_NAMES.has(tool.name) ||
@@ -58,6 +59,12 @@ export async function POST(req: NextRequest) {
   if (!req.headers.get('content-type')?.toLowerCase().startsWith('application/sdp')) {
     return NextResponse.json({ error: 'Voice could not connect. Please try again.' }, { status: 415 });
   }
+  const voice = req.headers.get(VOICE_HEADER) ?? undefined;
+  const rawSpeed = req.headers.get(SPEED_HEADER);
+  const speed = rawSpeed === null ? undefined : Number(rawSpeed);
+  if ((voice !== undefined && !isReplyVoice(voice)) || (speed !== undefined && !isReplySpeed(speed))) {
+    return NextResponse.json({ error: 'Choose a supported reply voice and speed.' }, { status: 400 });
+  }
 
   try {
     const sdp = await readBoundedBody(req, 65536);
@@ -66,7 +73,7 @@ export async function POST(req: NextRequest) {
     }
     const fd = new FormData();
     fd.set('sdp', sdp);
-    fd.set('session', JSON.stringify(buildSessionConfig()));
+    fd.set('session', JSON.stringify(buildSessionConfig({ voice, speed })));
 
     const r = await fetch('https://api.openai.com/v1/realtime/calls', {
       method: 'POST',
