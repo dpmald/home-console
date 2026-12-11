@@ -7,7 +7,7 @@ import { readBoundedBody, RequestBodyError } from '@/lib/request-body';
 export const dynamic = 'force-dynamic';
 
 function buildSessionConfig() {
-  const model = process.env.OPENAI_REALTIME_MODEL || 'gpt-realtime';
+  const model = process.env.OPENAI_REALTIME_MODEL || 'gpt-realtime-2.1';
   const voice = process.env.OPENAI_REALTIME_VOICE || 'marin';
   const today = todayISO();
   const groceryDevelopment = process.env.HOME_CONSOLE_GROCERY_DEVELOPMENT === '1';
