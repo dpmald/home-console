@@ -1,11 +1,28 @@
-import type { Assignee, LogisticsType, Parent, SourceCalendar } from './types';
+import { dayBoundsUTC } from './time';
+import type { Assignee, DinnerRow, KitchenState, LogisticsType, Parent, SourceCalendar } from './types';
 
 export const NAMES: Record<Parent, string> = { daniela: 'Daniela', warren: 'Warren' };
 export const KID = 'Wesley';
 export const KIDS = ['Wesley', 'Lachlan'] as const;
 export const PARENTS: Parent[] = ['daniela', 'warren'];
 
+// The wall shows two days. Briefings should only include events overlapping
+// this family day and warnings that belong to those events.
+export function todaysLogistics(state: KitchenState) {
+  const [start, end] = dayBoundsUTC(state.date);
+  const events = state.events.filter(e =>
+    Date.parse(e.start_time) < end.getTime() && Date.parse(e.end_time) > start.getTime());
+  const ids = new Set(events.map(e => e.id));
+  const conflicts = state.conflicts.filter(c => c.eventId === null || ids.has(c.eventId));
+  return { events, conflicts };
+}
+
 export const isParent = (x: unknown): x is Parent => x === 'daniela' || x === 'warren';
+
+// Choosing a recipe and agreeing to cook it are separate decisions.
+export function needsDinnerOwner(dinner: Pick<DinnerRow, 'status' | 'chef'>): boolean {
+  return dinner.status !== 'cooked' && dinner.chef === 'unclaimed';
+}
 
 export function ownerOfCalendar(src: SourceCalendar): Parent | null {
   if (src === 'warren_outlook') return 'warren';

@@ -22,6 +22,7 @@
     "build:grocery-check": "node scripts/grocery-safe-build.mjs",
     "test": "node --import tsx --test tests/*.test.ts tests/beta-navigation.test.mjs .github/scripts/*.test.mjs",
     "test:integration": "node scripts/test-beta.mjs",
+    "check:coordination": "node --import tsx scripts/check-coordination.ts",
     "test:context": "node --import tsx scripts/check-context.ts"
   },
   "dependencies": {

@@ -8,6 +8,7 @@ import {
   formatClaimedDescription,
   isClaimableLogistics,
   isParent,
+  needsDinnerOwner,
   isSchoolLogisticsEvent,
 } from '@/lib/family';
 import { daysBetween, fmtDay, fmtEventTime, fmtShortDate, fmtTime, isAllDay, todayISO } from '@/lib/time';
@@ -198,7 +199,7 @@ function chime() {
   } catch {}
 }
 
-function applyOptimisticAction(cur: KitchenState, a: KioskAction): KitchenState {
+function applyDemoAction(cur: KitchenState, a: KioskAction): KitchenState {
   switch (a.type) {
     case 'claim_dinner':
       return {
@@ -215,7 +216,7 @@ function applyOptimisticAction(cur: KitchenState, a: KioskAction): KitchenState 
                 : cur.dinner.chef === 'takeout'
                   ? null
                   : cur.dinner.recipe_name,
-          linked_backlog_id: a.chef === 'takeout' ? null : cur.dinner.linked_backlog_id,
+          linked_backlog_id: a.chef === 'takeout' || a.recipeName ? null : cur.dinner.linked_backlog_id,
           unavailable: cur.dinner.unavailable.filter((p) => p !== a.chef),
           claimed_via: 'kiosk',
         },
@@ -236,7 +237,12 @@ function applyOptimisticAction(cur: KitchenState, a: KioskAction): KitchenState 
       const set = new Set(cur.dinner.unavailable);
       if (a.unavailable) set.add(a.parent);
       else set.delete(a.parent);
-      return { ...cur, dinner: { ...cur.dinner, unavailable: [...set], claimed_via: 'kiosk' } };
+      const release = a.unavailable && cur.dinner.chef === a.parent && cur.dinner.status === 'planned';
+      return { ...cur, dinner: {
+        ...cur.dinner, unavailable: [...set], claimed_via: 'kiosk',
+        chef: release ? 'unclaimed' : cur.dinner.chef,
+        status: release && !cur.dinner.linked_backlog_id && !cur.dinner.recipe_name ? 'unclaimed' : cur.dinner.status,
+      } };
     }
     case 'cook_from_backlog': {
       const item = cur.backlog.find((b) => b.id === a.backlogId);
@@ -244,7 +250,7 @@ function applyOptimisticAction(cur: KitchenState, a: KioskAction): KitchenState 
         ...cur,
         dinner: {
           ...cur.dinner,
-          chef: isParent(cur.dinner.chef) ? cur.dinner.chef : 'daniela',
+          chef: isParent(cur.dinner.chef) ? cur.dinner.chef : 'unclaimed',
           status: 'planned',
           recipe_name: item?.recipe_or_item_name ?? cur.dinner.recipe_name,
           linked_backlog_id: a.backlogId,
@@ -337,6 +343,7 @@ export function KioskBoard({ initial, initialDemo = false, initialWeather, betaU
   const [ttsSpeaking, setTtsSpeaking] = useState(false);
   const [dinnerRecipeMode, setDinnerRecipeMode] = useState<'auto' | 'structured' | 'tips'>('auto');
   const [pendingChef, setPendingChef] = useState<'daniela' | 'warren' | null>(null);
+  const [suggestedDish, setSuggestedDish] = useState<string | null>(null);
   const [captureMealInput, setCaptureMealInput] = useState('');
   const [liveDinnerTips, setLiveDinnerTips] = useState<{
     mealTitle: string;
@@ -355,6 +362,7 @@ export function KioskBoard({ initial, initialDemo = false, initialWeather, betaU
     ingredients: { name: string; amount: string; prep: string }[];
     stationNotes: { icon: string; title: string; detail: string }[];
   } | null>(null);
+  const saveError = 'Could not confirm the save. Check the board before trying again.';
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const toastTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const nprRef = useRef<HTMLAudioElement | null>(null);
@@ -383,10 +391,14 @@ export function KioskBoard({ initial, initialDemo = false, initialWeather, betaU
   const refreshKitchen = useCallback(async () => {
     try {
       const r = await fetch('/api/kiosk', { cache: 'no-store' });
-      if (r.ok) {
-        setState(await r.json());
-        setBoardSource(r.headers.get('X-Kitchen-Data') === 'demo' ? 'demo' : 'saved');
+      if (!r.ok) return;
+      // A failed database read can return an empty demo. Keep the last real plan visible.
+      if (r.headers.get('X-Kitchen-Data') === 'demo') {
+        setBoardSource(source => source === 'demo' ? source : 'unconfirmed');
+        return;
       }
+      setState(await r.json());
+      setBoardSource('saved');
     } catch {}
   }, []);
 
@@ -402,6 +414,10 @@ export function KioskBoard({ initial, initialDemo = false, initialWeather, betaU
   useCozylaKiosk(refresh, !beta);
 
   const act = useCallback(async (action: KioskAction) => {
+    if (boardSource === 'demo' && !beta) {
+      setState(cur => applyDemoAction(cur, action));
+      return true;
+    }
     try {
       const r = await fetch('/api/kiosk', {
         method: 'POST',
@@ -411,13 +427,15 @@ export function KioskBoard({ initial, initialDemo = false, initialWeather, betaU
       if (r.ok) {
         setState(await r.json());
         setBoardSource('saved');
-        return;
+        setToastMsg(current => current === saveError ? null : current);
+        return true;
       }
     } catch {}
-    if (beta) return showToast('Could not confirm the save. Refresh the Beta kitchen before retrying.');
     setBoardSource('unconfirmed');
-    setState((cur) => applyOptimisticAction(cur, action));
-  }, [beta, showToast]);
+    showToast(saveError);
+    void refreshKitchen();
+    return false;
+  }, [beta, boardSource, refreshKitchen, showToast]);
 
   const decideOrder = useCallback(async (id: string, approve: boolean) => {
     try {
@@ -622,13 +640,13 @@ export function KioskBoard({ initial, initialDemo = false, initialWeather, betaU
   };
 
   const d = state.dinner;
-  const activeRecipeSteps =
+  const matchingRecipe =
     liveStructuredRecipe &&
     d.recipe_name &&
     liveStructuredRecipe.mealTitle.toLowerCase() === d.recipe_name.trim().toLowerCase() &&
     liveStructuredRecipe.steps.length > 0
-      ? liveStructuredRecipe.steps
-      : DEFAULT_RECIPE_STEPS;
+      ? liveStructuredRecipe : null;
+  const activeRecipeSteps = matchingRecipe?.steps ?? DEFAULT_RECIPE_STEPS;
   const currentStep = activeRecipeSteps[recipeStepIdx % activeRecipeSteps.length] ?? DEFAULT_RECIPE_STEPS[2];
   const fmtBroilTime = (secs: number) => {
     const mins = Math.floor(secs / 60);
@@ -686,32 +704,32 @@ export function KioskBoard({ initial, initialDemo = false, initialWeather, betaU
   const advanceRecipeStep = () => goToRecipeStep((recipeStepIdx + 1) % activeRecipeSteps.length);
   const prevRecipeStep = () => goToRecipeStep((recipeStepIdx - 1 + activeRecipeSteps.length) % activeRecipeSteps.length);
 
-  const selectFastRecipe = (recipeName: string, backlogId?: string) => {
-    setPendingChef(null);
+  const selectFastRecipe = async (recipeName: string, backlogId?: string) => {
+    if (!backlogId) {
+      setSuggestedDish(recipeName);
+      return;
+    }
+    if (!await act({ type: 'cook_from_backlog', backlogId })) return;
     setDinnerRecipeMode('structured');
     setRecipeStepIdx(0);
-    if (backlogId) {
-      act({ type: 'cook_from_backlog', backlogId });
-    } else {
-      act({ type: 'claim_dinner', chef: 'daniela', recipeName });
-    }
-    showToast(`Selected: ${recipeName}! Setting up recipe...`);
   };
 
-  const confirmCapturedDinner = (chef: 'daniela' | 'warren', needRecipe: boolean, customMeal?: string) => {
+  const resetDinner = async () => {
+    if (!await act({ type: 'unclaim_dinner' })) return;
+    setPendingChef(null);
+    setDinnerRecipeMode('auto');
+  };
+
+  const confirmCapturedDinner = async (chef: 'daniela' | 'warren', needRecipe: boolean, customMeal?: string) => {
     const chosenMeal =
       (customMeal ?? captureMealInput).trim() ||
       (needRecipe ? 'Crispy Miso Salmon Rice Bowls' : 'Charcuterie Board');
+    if (!await act({ type: 'claim_dinner', chef, recipeName: chosenMeal })) return;
     setDinnerRecipeMode(needRecipe ? 'structured' : 'tips');
     if (needRecipe) setRecipeStepIdx(0);
     setPendingChef(null);
     setCaptureMealInput('');
-    act({ type: 'claim_dinner', chef, recipeName: chosenMeal });
-    showToast(
-      needRecipe
-        ? `${NAMES[chef]} is cooking ${chosenMeal} — generating step-by-step recipe!`
-        : `${NAMES[chef]} is making ${chosenMeal} — loading Gemini tips & photo!`,
-    );
+    setSuggestedDish(null);
   };
 
   // Time formatting
@@ -732,8 +750,13 @@ export function KioskBoard({ initial, initialDemo = false, initialWeather, betaU
   const dinnerView = isCapturingMeal ? 'capture'
     : d.status === 'unclaimed' ? 'choose'
     : isStructuredRecipeView ? 'recipe' : 'tips';
-  const activeCaptureChef: 'daniela' | 'warren' =
-    pendingChef ?? (isParent(d.chef) ? d.chef : 'daniela');
+  const recipeAvailable = boardSource === 'demo' || hasVoiceRecipe(boardSource, dinnerView, d.recipe_name, !matchingRecipe);
+  const activeCaptureChef = pendingChef ?? (isParent(d.chef) ? d.chef : null);
+  const needsCook = needsDinnerOwner(d);
+  const choosingSuggestion = mode === 'dinner' && dinnerView === 'choose' && suggestedDish;
+  useEffect(() => {
+    if (mode !== 'dinner' || dinnerView !== 'choose') setSuggestedDish(null);
+  }, [mode, dinnerView]);
   const fallbackUnstructured = getUnstructuredMealDetails(d.recipe_name);
   const activeMealTitle = d.recipe_name?.trim() || 'Charcuterie Board';
   const guideTarget = useRef({ title: activeMealTitle, view: dinnerView, source: boardSource, mode });
@@ -751,7 +774,7 @@ export function KioskBoard({ initial, initialDemo = false, initialWeather, betaU
   }, []);
 
   useEffect(() => {
-    if (beta || d.status === 'unclaimed' || isCapturingMeal) return;
+    if (beta || boardSource !== 'saved' || d.status === 'unclaimed' || isCapturingMeal) return;
     let cancelled = false;
     const update = (data: DinnerGuide) => { if (!cancelled) applyDinnerGuide(data); };
     const meal = activeMealTitle.toLowerCase();
@@ -764,15 +787,30 @@ export function KioskBoard({ initial, initialDemo = false, initialWeather, betaU
     return () => {
       cancelled = true;
     };
-  }, [beta, d.status, activeMealTitle, isStructuredRecipeView, isCapturingMeal,
+  }, [beta, boardSource, d.status, activeMealTitle, isStructuredRecipeView, isCapturingMeal,
     liveDinnerTips?.mealTitle, liveStructuredRecipe?.mealTitle, loadDinnerGuide, applyDinnerGuide]);
 
   const unstructuredDetails =
     liveDinnerTips && liveDinnerTips.mealTitle.toLowerCase() === activeMealTitle.toLowerCase()
       ? liveDinnerTips
       : fallbackUnstructured;
-  const claimedChefName = isParent(d.chef) ? NAMES[d.chef] : d.chef === 'takeout' ? 'Takeout' : 'Daniela';
-  const claimedChefEmoji = d.chef === 'warren' ? '👨‍🍳' : d.chef === 'takeout' ? '🥡' : '🙋‍♀️';
+  const dinnerLabel = d.status === 'cooked' ? 'Cooked'
+    : isParent(d.chef) ? NAMES[d.chef]
+    : d.chef === 'takeout' ? (d.recipe_name === 'Leftovers' ? 'No cooking' : 'Takeout')
+    : 'Needs a cook';
+  const claimedChefEmoji = d.chef === 'warren' ? '👨‍🍳' : d.chef === 'daniela' ? '🙋‍♀️' : d.chef === 'takeout' ? '🥡' : '🍽️';
+  const cookChoices = (
+    <div role="group" aria-label="Choose tonight’s cook" style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 12, flexShrink: 0 }}>
+      {PARENTS.map(chef => (
+        <button key={chef} type="button" className="hw-btn" style={{ minHeight: 56 }}
+          onClick={() => choosingSuggestion
+            ? confirmCapturedDinner(chef, true, choosingSuggestion)
+            : act({ type: 'claim_dinner', chef })}>
+          {NAMES[chef]} cooks
+        </button>
+      ))}
+    </div>
+  );
   const doneChores = state.chores.filter((c) => c.completed).length;
   const chorePct = state.chores.length > 0 ? Math.round((doneChores / state.chores.length) * 100) : 0;
   const allowanceChores = state.chores.filter((c) => (c.reward_cents ?? 0) === 0);
@@ -801,7 +839,7 @@ export function KioskBoard({ initial, initialDemo = false, initialWeather, betaU
     </a>
   );
   const nextUnassigned = state.events.find(
-    (e) => isClaimableLogistics(e) && e.assigned_parent === 'unassigned',
+    (e) => isClaimableLogistics(e) && e.assigned_parent === 'unassigned' && Date.parse(e.end_time) > now.getTime(),
   );
   const filteredEvents = state.events.filter((ev) => {
     if (memberFilter === 'all') return true;
@@ -813,6 +851,8 @@ export function KioskBoard({ initial, initialDemo = false, initialWeather, betaU
     }
     return ev.assigned_parent === memberFilter || ev.source_calendar.startsWith(memberFilter);
   });
+  const scheduleIssues = state.conflicts.filter(c => c.eventId && filteredEvents.some(ev =>
+    ev.id === c.eventId && Date.parse(ev.end_time) > now.getTime()));
   const primaryEvent = filteredEvents[0] ?? state.events[0];
   const eventDate = primaryEvent ? todayISO(new Date(primaryEvent.start_time)) : state.date;
   const weatherIcon = weather?.current?.icon || 'sunny';
@@ -834,7 +874,7 @@ export function KioskBoard({ initial, initialDemo = false, initialWeather, betaU
   const currentView = mode === 'dinner' ? dinnerView : mode;
   useEffect(() => {
     contentRef.current?.scrollTo(0, 0);
-  }, [currentView]);
+  }, [currentView, choosingSuggestion]);
 
   function openDockView(view: ViewMode) {
     changeAssistantOpen(false);
@@ -959,6 +999,11 @@ export function KioskBoard({ initial, initialDemo = false, initialWeather, betaU
       <div className="hearth-glow-bottom" />
 
       <main className="hearth-shell">
+        {boardSource !== 'saved' && (
+          <div role="status" style={{ color: 'var(--warn-text)', background: 'var(--warn-surface)', textAlign: 'center', padding: 6, fontWeight: 700 }}>
+            {boardSource === 'demo' ? 'Demo • Changes stay on this screen' : 'Could not verify the current plan. Last known information shown.'}
+          </div>
+        )}
         {/* ── 1. Top Glance Header (Clock + Date + NYC Outdoor Temp) ── */}
         {mode !== 'ambient' && (
           <header className="hearth-topbar">
@@ -1210,7 +1255,7 @@ export function KioskBoard({ initial, initialDemo = false, initialWeather, betaU
                             ? `No cook selected yet. ${state.backlog.length} ${
                                 state.backlog.length === 1 ? 'kit' : 'kits'
                               } ready to cook in <25m.`
-                            : 'No cook selected yet. Tap below or claim dinner in Slack #food.'}
+                            : 'No cook selected yet. Tap below to choose tonight’s plan.'}
                         </p>
 
                         {/* Conditional Backlog Meal Kit Rows (Only rendered when backlog items exist) */}
@@ -1490,7 +1535,7 @@ export function KioskBoard({ initial, initialDemo = false, initialWeather, betaU
                             gap: 14,
                             textAlign: 'left',
                           }}
-                          onClick={() => act({ type: 'claim_dinner', chef: 'takeout' })}
+                          onClick={() => act({ type: 'claim_dinner', chef: 'takeout', recipeName: 'Leftovers' })}
                         >
                           <span
                             style={{
@@ -1558,11 +1603,7 @@ export function KioskBoard({ initial, initialDemo = false, initialWeather, betaU
                                 letterSpacing: '0.04em',
                               }}
                             >
-                              {d.chef === 'takeout'
-                                ? 'TAKEOUT'
-                                : isParent(d.chef)
-                                  ? `${NAMES[d.chef].toUpperCase()} LEAD`
-                                  : 'PLANNED'}
+                              {isParent(d.chef) && d.status !== 'cooked' ? NAMES[d.chef].toUpperCase() + ' LEAD' : dinnerLabel}
                             </span>
                           </div>
 
@@ -1597,8 +1638,9 @@ export function KioskBoard({ initial, initialDemo = false, initialWeather, betaU
                           }}
                         >
                           {state.backlog.find((b) => b.id === d.linked_backlog_id)?.key_perishables.join(', ') ||
-                            'All fresh ingredients prepped on station.'}
+                            (needsCook ? 'Pick who’s cooking tonight.' : '')}
                         </p>
+                        {needsCook && cookChoices}
                       </div>
 
                       <div
@@ -1927,7 +1969,7 @@ export function KioskBoard({ initial, initialDemo = false, initialWeather, betaU
           >
             {/* LEFT MAIN CANVAS (~79% width): Planned Cooking Guide OR Undecided Dinner Decision */}
             <section
-              key={dinnerView}
+              key={choosingSuggestion || dinnerView}
               aria-label="Dinner guide"
               className="ceramic-card dinner-guide"
               style={{
@@ -1961,7 +2003,20 @@ export function KioskBoard({ initial, initialDemo = false, initialWeather, betaU
                 }}
               />
 
-              {dinnerView === 'capture' ? (
+              {needsCook && (dinnerView === 'recipe' || dinnerView === 'tips') && (
+                <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 12, flexShrink: 0, paddingBottom: 12 }}>
+                  <strong style={{ color: 'var(--clay)' }}>Needs a cook</strong>
+                  {cookChoices}
+                </div>
+              )}
+
+              {choosingSuggestion ? (
+                <div>
+                  <h1 style={{ marginBottom: 16 }}>Who’s cooking {choosingSuggestion}?</h1>
+                  {cookChoices}
+                  <button className="hw-btn" style={{ marginTop: 12, minHeight: 56 }} onClick={() => setSuggestedDish(null)}>Back to dinner ideas</button>
+                </div>
+              ) : dinnerView === 'capture' && activeCaptureChef ? (
                 /* ── CAPTURE FLOW: WHAT IS BEING COOKED & IS A RECIPE NEEDED? ── */
                 <>
                   {/* Top Banner: Chef Selected — What's on the Menu? */}
@@ -2403,10 +2458,10 @@ export function KioskBoard({ initial, initialDemo = false, initialWeather, betaU
                           TONIGHT&apos;S DINNER • 6:30 PM
                         </span>
                         <span className="font-mono" style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-                          • {liveStructuredRecipe?.servings || '4 Servings'}
+                          {recipeAvailable && '• ' + (matchingRecipe?.servings || '4 Servings')}
                         </span>
                         <span className="font-mono" style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-                          • Owner: {isParent(d.chef) ? NAMES[d.chef] : d.chef === 'takeout' ? 'Takeout' : 'Daniela'}
+                          {!needsCook && (isParent(d.chef) && d.status !== 'cooked' ? '• Owner: ' : '• ') + dinnerLabel}
                         </span>
                       </div>
 
@@ -2433,9 +2488,11 @@ export function KioskBoard({ initial, initialDemo = false, initialWeather, betaU
                         </button>
                         <button
                           type="button"
+                          disabled={!isParent(d.chef)}
                           onClick={() => {
+                            if (!isParent(d.chef)) return;
                             setCaptureMealInput(d.recipe_name || '');
-                            setPendingChef(isParent(d.chef) ? d.chef : 'daniela');
+                            setPendingChef(d.chef);
                           }}
                           className="font-mono"
                           style={{
@@ -2453,12 +2510,7 @@ export function KioskBoard({ initial, initialDemo = false, initialWeather, betaU
                         </button>
                         <button
                           type="button"
-                          onClick={() => {
-                            setPendingChef(null);
-                            setDinnerRecipeMode('auto');
-                            act({ type: 'unclaim_dinner' });
-                            showToast('Dinner reset to undecided');
-                          }}
+                          onClick={resetDinner}
                           className="font-mono"
                           style={{
                             padding: '4px 10px',
@@ -2500,7 +2552,7 @@ export function KioskBoard({ initial, initialDemo = false, initialWeather, betaU
                       <div
                         className="phone-wrap recipe-facts font-mono"
                         style={{
-                          display: 'flex',
+                          display: recipeAvailable ? 'flex' : 'none',
                           alignItems: 'center',
                           gap: 12,
                           fontSize: 12,
@@ -2522,7 +2574,7 @@ export function KioskBoard({ initial, initialDemo = false, initialWeather, betaU
                           <span className="material-symbols-outlined" style={{ fontSize: 15, color: 'var(--terracotta)' }}>
                             timer
                           </span>
-                          Prep: <strong>{liveStructuredRecipe?.prepTime || '20 min'}</strong>
+                          Prep: <strong>{matchingRecipe?.prepTime || '20 min'}</strong>
                         </span>
                         <span
                           style={{
@@ -2538,7 +2590,7 @@ export function KioskBoard({ initial, initialDemo = false, initialWeather, betaU
                           <span className="material-symbols-outlined" style={{ fontSize: 15, color: 'var(--clay)' }}>
                             skillet
                           </span>
-                          Cook: <strong>{liveStructuredRecipe?.cookTime || '18 min'}</strong>
+                          Cook: <strong>{matchingRecipe?.cookTime || '18 min'}</strong>
                         </span>
                         <span
                           style={{
@@ -2554,12 +2606,17 @@ export function KioskBoard({ initial, initialDemo = false, initialWeather, betaU
                           <span className="material-symbols-outlined" style={{ fontSize: 15, color: 'var(--amber)' }}>
                             local_fire_department
                           </span>
-                          {liveStructuredRecipe?.method || 'Stovetop + Broiler'}
+                          {matchingRecipe?.method || 'Stovetop + Broiler'}
                         </span>
                       </div>
                     </div>
                   </div>
 
+                  {!recipeAvailable ? (
+                    <div className="ceramic-well" style={{ padding: 20 }}>
+                      Recipe steps for this meal aren’t available yet. You can still choose a cook or open Tips.
+                    </div>
+                  ) : <>
                   {/* Active Cooking Step Hero Box */}
                   <div
                     style={{
@@ -2834,7 +2891,7 @@ export function KioskBoard({ initial, initialDemo = false, initialWeather, betaU
 
                       <div style={{ display: 'flex', flexDirection: 'column', gap: 8, fontSize: 12 }}>
                         {(
-                          liveStructuredRecipe?.ingredients || [
+                          matchingRecipe?.ingredients || [
                             {
                               name: 'Wild Salmon Fillets',
                               amount: '4 × 6 oz',
@@ -2935,7 +2992,7 @@ export function KioskBoard({ initial, initialDemo = false, initialWeather, betaU
 
                       <div style={{ display: 'flex', flexDirection: 'column', gap: 8, fontSize: 12 }}>
                         {(
-                          liveStructuredRecipe?.stationNotes || [
+                          matchingRecipe?.stationNotes || [
                             {
                               icon: 'oven_gen',
                               title: 'Broiler Rack Position',
@@ -2989,6 +3046,7 @@ export function KioskBoard({ initial, initialDemo = false, initialWeather, betaU
                       </div>
                     </div>
                   </div>
+                  </>}
                 </>
               ) : dinnerView === 'tips' ? (
                 /* ── STATE B: CLAIMED DINNER — NO STRUCTURED RECIPE (Photo + Gemini Assembly Tips & Recommendations) ── */
@@ -3044,7 +3102,7 @@ export function KioskBoard({ initial, initialDemo = false, initialWeather, betaU
                               letterSpacing: '-0.025em',
                             }}
                           >
-                            {claimedChefName} is making {unstructuredDetails.mealTitle}
+                            {isParent(d.chef) && d.status !== 'cooked' && NAMES[d.chef] + ' is making '}{unstructuredDetails.mealTitle}
                           </h1>
                         </div>
                       </div>
@@ -3079,9 +3137,11 @@ export function KioskBoard({ initial, initialDemo = false, initialWeather, betaU
 
                         <button
                           type="button"
+                          disabled={!isParent(d.chef)}
                           onClick={() => {
+                            if (!isParent(d.chef)) return;
                             setCaptureMealInput(d.recipe_name || '');
-                            setPendingChef(isParent(d.chef) ? d.chef : 'daniela');
+                            setPendingChef(d.chef);
                           }}
                           style={{
                             display: 'flex',
@@ -3105,12 +3165,7 @@ export function KioskBoard({ initial, initialDemo = false, initialWeather, betaU
 
                         <button
                           type="button"
-                          onClick={() => {
-                            setPendingChef(null);
-                            setDinnerRecipeMode('auto');
-                            act({ type: 'unclaim_dinner' });
-                            showToast('Reopening claim dinner options...');
-                          }}
+                          onClick={resetDinner}
                           style={{
                             display: 'flex',
                             alignItems: 'center',
@@ -3364,7 +3419,6 @@ export function KioskBoard({ initial, initialDemo = false, initialWeather, betaU
                         onClick={() => {
                           setCaptureMealInput('');
                           setPendingChef('daniela');
-                          showToast('Daniela is cooking — enter what is on the menu!');
                         }}
                         style={{
                           display: 'flex',
@@ -3391,7 +3445,6 @@ export function KioskBoard({ initial, initialDemo = false, initialWeather, betaU
                         onClick={() => {
                           setCaptureMealInput('');
                           setPendingChef('warren');
-                          showToast('Warren is cooking — enter what is on the menu!');
                         }}
                         style={{
                           display: 'flex',
@@ -3415,9 +3468,7 @@ export function KioskBoard({ initial, initialDemo = false, initialWeather, betaU
 
                       <button
                         type="button"
-                        onClick={() => {
-                          showToast('Opening Takeout order options...');
-                        }}
+                        onClick={() => act({ type: 'claim_dinner', chef: 'takeout' })}
                         style={{
                           display: 'flex',
                           alignItems: 'center',
@@ -3440,9 +3491,7 @@ export function KioskBoard({ initial, initialDemo = false, initialWeather, betaU
 
                       <button
                         type="button"
-                        onClick={() => {
-                          showToast('Night set to Leftovers & Fend for yourself');
-                        }}
+                        onClick={() => act({ type: 'claim_dinner', chef: 'takeout', recipeName: 'Leftovers' })}
                         style={{
                           display: 'flex',
                           alignItems: 'center',
@@ -3901,9 +3950,7 @@ export function KioskBoard({ initial, initialDemo = false, initialWeather, betaU
                             <button
                               key={spot.name}
                               type="button"
-                              onClick={() => {
-                                showToast(beta ? 'Beta does not send takeout orders.' : `Ordering ${spot.name} (${spot.sub})...`);
-                              }}
+                              onClick={() => showToast('Place your order separately. Home Console cannot order takeout.')}
                               style={{
                                 flex: 1,
                                 display: 'flex',
@@ -3964,118 +4011,23 @@ export function KioskBoard({ initial, initialDemo = false, initialWeather, betaU
               }}
             >
               {groceryListLink}
-              {/* Bento Card 1: UPCOMING */}
               <button
                 type="button"
-                onClick={() => showToast('Opening Upcoming Dinners schedule')}
+                onClick={() => { setMemberFilter('all'); setMode('bento'); }}
                 className="ceramic-card"
                 style={{
-                  borderRadius: 16,
-                  padding: 16,
-                  display: 'flex',
-                  flexDirection: 'column',
-                  justifyContent: 'space-between',
-                  flex: 1,
-                  border: '1px solid var(--warm-border-soft)',
-                  background: 'var(--warm-bento-bg)',
-                  textAlign: 'left',
-                  cursor: 'pointer',
+                  borderRadius: 16, padding: 16, display: 'flex', flexDirection: 'column',
+                  justifyContent: 'space-between', gap: 8, flex: 1, border: '1px solid var(--warm-border-soft)',
+                  background: 'var(--warm-bento-bg)', textAlign: 'left', cursor: 'pointer', overflowWrap: 'anywhere',
                 }}
               >
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <div
-                      style={{
-                        width: 32,
-                        height: 32,
-                        borderRadius: 8,
-                        background: 'var(--warm-badge-bg)',
-                        border: '1px solid var(--warm-border)',
-                        color: 'var(--clay)',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        flexShrink: 0,
-                      }}
-                    >
-                      <span className="material-symbols-outlined" style={{ fontSize: 18 }}>
-                        calendar_month
-                      </span>
-                    </div>
-                    <span
-                      className="font-mono"
-                      style={{
-                        fontSize: 14,
-                        fontWeight: 800,
-                        color: 'var(--warm-badge-text)',
-                        letterSpacing: '0.06em',
-                        textTransform: 'uppercase',
-                      }}
-                    >
-                      Upcoming
-                    </span>
-                  </div>
-                  <span className="material-symbols-outlined" style={{ fontSize: 16, color: 'var(--clay)' }}>
-                    arrow_forward
-                  </span>
-                </div>
-
-                <div style={{ padding: '8px 0', minWidth: 0 }}>
-                  <div
-                    style={{
-                      fontSize: '1.25rem',
-                      fontWeight: 800,
-                      color: 'var(--text)',
-                      letterSpacing: '-0.02em',
-                      lineHeight: 1.2,
-                      whiteSpace: 'nowrap',
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                    }}
-                  >
-                    Wed: Warren Cooking
-                  </div>
-                  <div
-                    className="font-mono"
-                    style={{
-                      fontSize: 12,
-                      color: 'var(--text-secondary)',
-                      paddingTop: 4,
-                      fontWeight: 500,
-                      whiteSpace: 'nowrap',
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                    }}
-                  >
-                    {state.backlog[0]?.recipe_or_item_name || 'Lemon Ricotta Orecchiette'}
-                  </div>
-                </div>
-
-                <div
-                  className="font-mono"
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    paddingTop: 8,
-                    borderTop: '1px solid var(--warm-divider)',
-                    width: '100%',
-                    fontSize: 10,
-                  }}
-                >
-                  <span
-                    style={{
-                      fontWeight: 700,
-                      color: 'var(--warm-badge-text)',
-                      background: 'var(--warm-badge-bg)',
-                      padding: '2px 8px',
-                      borderRadius: 999,
-                    }}
-                  >
-                    3 SCHEDULED
-                  </span>
-                  <span style={{ color: 'var(--muted)', fontWeight: 600 }}>Oct 25–27</span>
-                </div>
+                <span className="font-mono" style={{ fontSize: 13, color: 'var(--clay)' }}>Family pickups →</span>
+                <strong style={{ fontSize: '1.1rem', color: 'var(--text)' }}>
+                  {nextUnassigned?.title || 'No open pickups listed'}
+                </strong>
+                <span className="font-mono" style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
+                  {nextUnassigned ? fmtEventTime(nextUnassigned.start_time, state.date) + ' • Needs an owner' : 'View family schedule'}
+                </span>
               </button>
 
               {/* Bento Card 2: TAKEOUT */}
@@ -4195,7 +4147,7 @@ export function KioskBoard({ initial, initialDemo = false, initialWeather, betaU
               {/* Bento Card 3: MEAL PLAN */}
               <button
                 type="button"
-                onClick={() => showToast('Opening Meal Planner & Assignment')}
+                onClick={() => setMode('bento')}
                 className="ceramic-card"
                 style={{
                   borderRadius: 16,
@@ -4249,125 +4201,14 @@ export function KioskBoard({ initial, initialDemo = false, initialWeather, betaU
                 </div>
 
                 <div style={{ padding: '8px 0', minWidth: 0 }}>
-                  {d.status !== 'unclaimed' ? (
-                    <>
-                      <div
-                        className="font-mono"
-                        style={{
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: 6,
-                          padding: '4px 10px',
-                          borderRadius: 8,
-                          background: 'var(--emerald-surface)',
-                          border: '1px solid var(--emerald-border)',
-                          color: 'var(--emerald)',
-                          fontSize: 13,
-                          fontWeight: 800,
-                        }}
-                      >
-                        <span className="material-symbols-outlined" style={{ fontSize: 16, color: 'var(--emerald)' }}>
-                          check_circle
-                        </span>
-                        Tonight Claimed
-                      </div>
-                      <div
-                        className="font-mono"
-                        style={{
-                          fontSize: 12,
-                          color: 'var(--text-secondary)',
-                          paddingTop: 6,
-                          fontWeight: 500,
-                          whiteSpace: 'nowrap',
-                          overflow: 'hidden',
-                          textOverflow: 'ellipsis',
-                        }}
-                      >
-                        {claimedChefName}:{' '}
-                        {d.recipe_name || (isStructuredRecipeView ? 'Crispy Miso Salmon Rice Bowls' : 'Charcuterie Board')}
-                      </div>
-                    </>
-                  ) : (
-                    <>
-                      <div
-                        className="font-mono"
-                        style={{
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: 6,
-                          padding: '4px 10px',
-                          borderRadius: 8,
-                          background: 'var(--danger-surface)',
-                          border: '1px solid var(--danger-border)',
-                          color: 'var(--clay)',
-                          fontSize: 13,
-                          fontWeight: 800,
-                        }}
-                      >
-                        <span
-                          style={{
-                            width: 8,
-                            height: 8,
-                            borderRadius: '50%',
-                            background: 'var(--clay)',
-                          }}
-                        />
-                        1 Night Unclaimed
-                      </div>
-                      <div
-                        className="font-mono"
-                        style={{
-                          fontSize: 12,
-                          color: 'var(--text-secondary)',
-                          paddingTop: 6,
-                          fontWeight: 500,
-                          whiteSpace: 'nowrap',
-                          overflow: 'hidden',
-                          textOverflow: 'ellipsis',
-                        }}
-                      >
-                        6 of 7 days planned
-                      </div>
-                    </>
-                  )}
+                  <strong style={{ color: needsCook ? 'var(--clay)' : 'var(--emerald)' }}>
+                    {dinnerLabel}
+                  </strong>
+                  <div style={{ paddingTop: 6, overflowWrap: 'anywhere' }}>{d.recipe_name || 'No dish selected'}</div>
                 </div>
-
-                <div
-                  className="font-mono"
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    paddingTop: 8,
-                    borderTop: '1px solid var(--emerald-border)',
-                    width: '100%',
-                    fontSize: 10,
-                  }}
-                >
-                  <span
-                    style={{
-                      fontWeight: 700,
-                      color: 'var(--emerald)',
-                      background: 'var(--emerald-surface)',
-                      padding: '2px 8px',
-                      borderRadius: 999,
-                    }}
-                  >
-                    {d.status !== 'unclaimed' ? '7/7 DAYS' : '6/7 DAYS'}
-                  </span>
-                  <span
-                    style={{
-                      fontWeight: 700,
-                      color: d.status !== 'unclaimed' ? 'var(--emerald)' : 'var(--warm-badge-text)',
-                      background: d.status !== 'unclaimed' ? 'var(--emerald-surface)' : 'var(--warm-badge-bg)',
-                      padding: '2px 8px',
-                      borderRadius: 999,
-                      textTransform: 'uppercase',
-                    }}
-                  >
-                    {d.status !== 'unclaimed' ? 'ALL SET' : '1 NEEDED'}
-                  </span>
-                </div>
+                <span className="font-mono" style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                  Tonight • Manage in Family
+                </span>
               </button>
             </aside>
           </div>
@@ -4425,12 +4266,12 @@ export function KioskBoard({ initial, initialDemo = false, initialWeather, betaU
                         fontWeight: 700,
                         padding: '3px 10px',
                         borderRadius: 999,
-                        background: state.conflicts.length ? 'var(--warn-surface)' : 'var(--emerald-surface)',
-                        border: `1px solid ${state.conflicts.length ? 'var(--warn-border)' : 'var(--emerald-border)'}`,
-                        color: state.conflicts.length ? 'var(--warn-text)' : 'var(--emerald)',
+                        background: scheduleIssues.length ? 'var(--warn-surface)' : 'var(--emerald-surface)',
+                        border: `1px solid ${scheduleIssues.length ? 'var(--warn-border)' : 'var(--emerald-border)'}`,
+                        color: scheduleIssues.length ? 'var(--warn-text)' : 'var(--emerald)',
                       }}
                     >
-                      ● {state.conflicts.length ? `${state.conflicts.length} Needs Owner` : 'On Track'}
+                      ● {scheduleIssues.length ? `${scheduleIssues.length} to review` : 'On Track'}
                     </span>
                   </div>
 
@@ -4495,7 +4336,8 @@ export function KioskBoard({ initial, initialDemo = false, initialWeather, betaU
                     </div>
                   )}
                   {filteredEvents.map((ev) => {
-                    const claimable = isClaimableLogistics(ev);
+                    const claimable = isClaimableLogistics(ev) && Date.parse(ev.end_time) > now.getTime();
+                    const clash = scheduleIssues.find(c => c.eventId === ev.id && c.kind === 'clash');
                     const needsOwner = claimable && ev.assigned_parent === 'unassigned';
                     const isLate = ev.logistics_type === 'late_office';
                     const timeStr = isAllDay(ev.start_time, ev.end_time) ? 'ALL DAY' : fmtEventTime(ev.start_time, eventDate);
@@ -4541,8 +4383,13 @@ export function KioskBoard({ initial, initialDemo = false, initialWeather, betaU
                           <div style={{ minWidth: 0 }}>
                             <div style={{ fontSize: '1.08rem', fontWeight: 700, lineHeight: 1.25 }}>{ev.title}</div>
                             <div style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', marginTop: 2 }}>
-                              {SOURCE_LABEL[ev.source_calendar]}
+                              {SOURCE_LABEL[ev.source_calendar]}{needsOwner && ' • Needs an owner'}
                             </div>
+                            {clash && (
+                              <div style={{ fontSize: '0.9rem', color: 'var(--warn-text)', marginTop: 4 }}>
+                                {clash.message}
+                              </div>
+                            )}
                           </div>
                         </div>
 
@@ -4554,18 +4401,10 @@ export function KioskBoard({ initial, initialDemo = false, initialWeather, betaU
                                 key={p}
                                 className={`hw-btn ${ev.assigned_parent === p ? 'terracotta' : ''}`}
                                 style={{ padding: '9px 15px', fontSize: '0.85rem' }}
-                                onClick={() => {
-                                  const nextParent = ev.assigned_parent === p ? 'unassigned' : p;
-                                  act({
-                                    type: 'assign_logistics',
-                                    id: ev.id,
-                                    parent: nextParent,
-                                  });
-                                  showToast(
-                                    nextParent === 'unassigned'
-                                      ? `Unclaimed ${ev.title} — updated Family Calendar description`
-                                      : `${NAMES[nextParent]} claimed ${ev.title} — added to Family Calendar event description`,
-                                  );
+                                onClick={async () => {
+                                  const parent = ev.assigned_parent === p ? 'unassigned' : p;
+                                  if (!await act({ type: 'assign_logistics', id: ev.id, parent })) return;
+                                  showToast(parent === 'unassigned' ? `Unclaimed ${ev.title}` : `${NAMES[parent]} claimed ${ev.title}`);
                                 }}
                               >
                                 {ev.assigned_parent === p ? `✓ ${NAMES[p]}` : NAMES[p]}
@@ -4622,17 +4461,11 @@ export function KioskBoard({ initial, initialDemo = false, initialWeather, betaU
                               fontWeight: 700,
                               padding: '2px 8px',
                               borderRadius: 999,
-                              background: d.status === 'unclaimed' ? 'var(--warn-surface)' : 'var(--emerald-surface)',
-                              color: d.status === 'unclaimed' ? 'var(--warn-text)' : 'var(--emerald)',
+                              background: needsCook ? 'var(--warn-surface)' : 'var(--emerald-surface)',
+                              color: needsCook ? 'var(--warn-text)' : 'var(--emerald)',
                             }}
                           >
-                            {d.status === 'unclaimed'
-                              ? 'UNCLAIMED'
-                              : d.chef === 'takeout'
-                                ? 'TAKEOUT'
-                                : isParent(d.chef)
-                                  ? `${NAMES[d.chef].toUpperCase()} COOKING`
-                                  : 'PLANNED'}
+                            {isParent(d.chef) && d.status !== 'cooked' ? NAMES[d.chef].toUpperCase() + ' COOKING' : dinnerLabel}
                           </span>
                         </div>
                         <div style={{ fontSize: '1rem', fontWeight: 800, marginTop: 2 }}>
@@ -4667,6 +4500,20 @@ export function KioskBoard({ initial, initialDemo = false, initialWeather, betaU
                       )}
                     </div>
                   </div>
+
+                  {d.status !== 'cooked' && (
+                    <div role="group" aria-label="Dinner availability" style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                      {PARENTS.map(parent => {
+                        const out = d.unavailable.includes(parent);
+                        return (
+                          <button key={parent} className="hw-btn" style={{ minHeight: 48 }}
+                            onClick={() => act({ type: 'not_tonight', parent, unavailable: !out })}>
+                            {out ? NAMES[parent] + ' can cook again' : NAMES[parent] + ' can’t cook tonight'}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
 
                   {/* Fridge Backlog Pills + Saturday Order Gate */}
                   <div
@@ -5023,10 +4870,10 @@ export function KioskBoard({ initial, initialDemo = false, initialWeather, betaU
                   </div>
                   <div>
                     <div style={{ fontSize: '0.92rem', fontWeight: 800, color: 'var(--text)' }}>
-                      {d.recipe_name || (d.status === 'unclaimed' ? 'Unclaimed' : `${isParent(d.chef) ? NAMES[d.chef] : 'Planned'} Cooking`)}
+                      {d.recipe_name || dinnerLabel}
                     </div>
                     <div style={{ fontSize: '0.74rem', color: 'var(--text-secondary)', marginTop: 2 }}>
-                      {state.backlog.length} kits in fridge backlog
+                      {d.recipe_name && <span>{dinnerLabel} • </span>}{state.backlog.length} kits in fridge backlog
                     </div>
                   </div>
                   <button className="hw-btn" style={{ width: '100%', justifyContent: 'space-between' }} onClick={() => setMode('dinner')}>
@@ -5278,6 +5125,7 @@ export function KioskBoard({ initial, initialDemo = false, initialWeather, betaU
         {toastMsg && (
           <div
             id="toast"
+            role="status"
             className="font-mono"
             style={{
               position: 'fixed',
@@ -5298,8 +5146,8 @@ export function KioskBoard({ initial, initialDemo = false, initialWeather, betaU
               zIndex: 50,
             }}
           >
-            <span className="material-symbols-outlined" style={{ fontSize: 17, color: '#8ef7c2' }}>
-              check_circle
+            <span aria-hidden="true" className="material-symbols-outlined" style={{ fontSize: 17 }}>
+              info
             </span>
             <span>{toastMsg}</span>
           </div>

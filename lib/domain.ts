@@ -1,8 +1,9 @@
 // Core family-data operations. Shared by Slack, the kiosk, voice and crons
 // so every surface behaves identically.
+import { createHash } from 'node:crypto';
 import { db, unwrap } from './supabase/server';
 import { syncIcsCalendarsIfConfigured, updateGoogleCalendarEventDescription } from './gcal';
-import { addDays, dayBoundsUTC, dowOf, fmtTime, localHour, todayISO } from './time';
+import { addDays, dayBoundsUTC, dowOf, fmtTime, todayISO, zonedTimeToUtc } from './time';
 import { NAMES, formatClaimedDescription, isClaimableLogistics, isParent, ownerOfCalendar } from './family';
 import type {
   Assignee, BacklogItem, BacklogLocation, CartProposal, Chef, Chore, Conflict,
@@ -76,7 +77,7 @@ export async function setNotTonight(date: string, parent: Parent, unavailable: b
   const patch: Partial<DinnerRow> = { unavailable: [...set], claimed_via: via };
   if (unavailable && cur.chef === parent && cur.status === 'planned') {
     patch.chef = 'unclaimed';
-    patch.status = cur.linked_backlog_id ? 'planned' : 'unclaimed';
+    patch.status = cur.linked_backlog_id || cur.recipe_name ? 'planned' : 'unclaimed';
   }
   return patchDinner(date, patch);
 }
@@ -90,6 +91,7 @@ export async function cookFromBacklog(date: string, backlogId: string, chef: Par
   const resolvedChef: Chef = chef ?? (isParent(cur.chef) ? cur.chef : 'unclaimed');
   return patchDinner(date, {
     chef: resolvedChef,
+    unavailable: cur.unavailable.filter((p) => p !== resolvedChef),
     recipe_name: item.recipe_or_item_name,
     linked_backlog_id: item.id,
     status: 'planned',
@@ -264,16 +266,29 @@ export async function greenlightSummary(start: string, end: string): Promise<Gre
   };
 }
 
-export async function markGreenlightVerified(start: string, end: string) {
+export function choreReviewKey(summary: GreenlightSummary): string {
+  const rows = summary.days.flatMap(day => day.chores.map(c =>
+    [c.id, c.chore_date, c.chore_title, c.completed, c.completed_at, c.reward_cents]))
+    .sort(([a], [b]) => String(a).localeCompare(String(b)));
+  return createHash('sha256').update(JSON.stringify(rows)).digest('hex');
+}
+
+export async function markGreenlightVerified(start: string, end: string, reviewKey: string) {
+  const current = await greenlightSummary(start, end);
+  if (!current.done || choreReviewKey(current) !== reviewKey) return false;
+  const reviewed = current.days.flatMap(day => day.chores.filter(c => c.completed).map(c => c.id));
+  // Never sweep in other paid chores completed between the read and the update.
   unwrap(
     await db()
       .from('wesley_chores')
       .update({ verified_in_greenlight: true })
+      .in('id', reviewed)
       .gte('chore_date', start)
       .lte('chore_date', end)
       .eq('completed', true),
     'verify chores',
   );
+  return true;
 }
 
 // ──────────────────────────── Logistics ────────────────────────────
@@ -296,32 +311,30 @@ export async function eventsInRange(firstDate: string, lastDate: string): Promis
   );
 }
 
-export async function assignLogistics(id: string, parent: Assignee) {
+export async function assignLogistics(id: string, parent: Assignee, claimForDate?: string) {
   const existing = unwrap<LogisticsEvent | null>(
     await db().from('family_logistics').select('*').eq('id', id).maybeSingle(),
     'get logistics event',
   );
-  const newDescription = existing
-    ? formatClaimedDescription(existing.description, existing.title, parent)
-    : undefined;
-
-  unwrap(
-    await db()
-      .from('family_logistics')
-      .update({
-        assigned_parent: parent,
-        ...(newDescription !== undefined ? { description: newDescription } : {}),
-        updated_at: now(),
-      })
-      .eq('id', id)
-      .select('id')
-      .single(),
-    'assign logistics',
-  );
-
-  if (existing && newDescription && existing.source_calendar === 'family_google') {
-    await updateGoogleCalendarEventDescription(existing.external_event_id, newDescription);
+  if (!existing) throw new Error('Logistics event missing');
+  // A Slack reply or old button must never take over a newer assignment.
+  if (claimForDate && (!isClaimableLogistics(existing) || todayISO(new Date(existing.start_time)) !== claimForDate ||
+    Date.parse(existing.end_time) <= Date.now() || existing.assigned_parent !== 'unassigned')) return false;
+  const description = formatClaimedDescription(existing.description, existing.title, parent);
+  const update = db().from('family_logistics')
+    .update({ assigned_parent: parent, description, updated_at: now() })
+    .eq('id', id);
+  if (claimForDate) {
+    const saved = unwrap(await update.eq('assigned_parent', 'unassigned').eq('start_time', existing.start_time)
+      .eq('end_time', existing.end_time).select('id').maybeSingle(), 'claim logistics');
+    if (!saved) return false;
+  } else {
+    unwrap(await update.select('id').single(), 'assign logistics');
   }
+  if (existing.source_calendar === 'family_google') {
+    await updateGoogleCalendarEventDescription(existing.external_event_id, description);
+  }
+  return true;
 }
 
 const overlaps = (a: LogisticsEvent, b: LogisticsEvent) =>
@@ -408,7 +421,7 @@ export async function getKitchenState(date = todayISO()): Promise<KitchenState> 
   const conflicts = computeConflicts(events);
 
   const lateTonight: LateNote[] = events
-    .filter((e) => e.logistics_type === 'late_office')
+    .filter((e) => e.logistics_type === 'late_office' && todayISO(new Date(e.start_time)) === date)
     .map((e) => ({
       parent: e.assigned_parent !== 'unassigned' ? e.assigned_parent : ownerOfCalendar(e.source_calendar),
       title: e.title,
@@ -417,7 +430,7 @@ export async function getKitchenState(date = todayISO()): Promise<KitchenState> 
 
   if (dinner.status === 'planned' && isParent(dinner.chef)) {
     const chef = dinner.chef;
-    const late = lateTonight.find((l) => l.parent === chef && localHour(new Date(l.until)) >= 18);
+    const late = lateTonight.find((l) => l.parent === chef && Date.parse(l.until) >= zonedTimeToUtc(date, 18).getTime());
     if (late) {
       conflicts.push({
         eventId: null,

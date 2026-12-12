@@ -25,7 +25,8 @@ export async function POST(req: NextRequest) {
   if (payload.type !== 'block_actions') return new NextResponse(null, { status: 200 });
 
   const actor = parentFromSlackUser(payload.user?.id);
-  const actorName = actor ? NAMES[actor] : payload.user?.name ?? 'someone';
+  if (!actor) return new NextResponse('Parent account required', { status: 403 });
+  const actorName = NAMES[actor];
   const msg = { channel: payload.channel?.id as string | undefined, ts: payload.message?.ts as string | undefined };
 
   for (const action of payload.actions ?? []) {
@@ -33,6 +34,7 @@ export async function POST(req: NextRequest) {
       await handle(action, actor, actorName, msg);
     } catch (e) {
       console.error('Slack action failed', action?.action_id, e);
+      return new NextResponse('Action failed', { status: 500 });
     }
   }
   return new NextResponse(null, { status: 200 });
@@ -40,7 +42,7 @@ export async function POST(req: NextRequest) {
 
 async function handle(
   action: any,
-  actor: Parent | null,
+  actor: Parent,
   actorName: string,
   msg: { channel?: string; ts?: string },
 ) {
@@ -77,7 +79,8 @@ async function handle(
     case 'logistics_assign': {
       if (!isParent(arg)) return;
       const { id, d } = JSON.parse(action.value);
-      await assignLogistics(id, arg);
+      if (!id || !d) return;
+      await assignLogistics(id, arg, d);
       after(() => refreshDinnerMessages(d));
       return;
     }
@@ -93,11 +96,13 @@ async function handle(
       return;
     }
     case 'greenlight_verified': {
-      const { s, e } = JSON.parse(action.value);
-      await markGreenlightVerified(s, e);
+      const { s, e, review } = JSON.parse(action.value);
+      const matched = await markGreenlightVerified(s, e, review);
       after(async () => {
         if (msg.channel && msg.ts) {
-          await updateMessage(msg.channel, msg.ts, "Wesley's chores reconciled", greenlightBlocks(await greenlightSummary(s, e)));
+          const current = await greenlightSummary(s, e);
+          await updateMessage(msg.channel, msg.ts, current.verified ? "Wesley's chores reconciled" : "Please review updated chores",
+            greenlightBlocks(current, !matched || !current.verified));
         }
       });
       return;

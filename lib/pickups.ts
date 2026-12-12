@@ -30,43 +30,53 @@ export interface ReplyClaim {
   eventIds: string[];
 }
 
-const CLAIM_RE =
-  /\b(i'?ve got|i got|i have|i'?ll (get|grab|do|take|pick)|i can|i will|got (it|them|him|her|both|this)|on it|mine|i'?m on|will do|has (it|them|him|both)|is (getting|grabbing|doing|taking)|'s got|can (get|grab|do|take))\b/i;
-const NEGATIVE_RE = /\b(can'?t|cannot|can not|won'?t|unable|not able|nope)\b/i;
-const FIRST_PERSON_RE = /\b(i|i'?ll|i'?ve|i'?m|me|mine)\b/i;
+// Accept complete commitments only. A fragment like "I have" inside a
+// question, refusal or scheduling discussion must never claim a pickup.
+const SELF_CLAIM = /^(?:i(?:'?ve| have)? got|i have|i(?:'?ll| will| can) (?:get|grab|do|take|pick up)|i(?:'?m| am) (?:getting|grabbing|doing|taking|picking up)|got) (.+)$/i;
+const PARENT_CLAIM = /^(\w+|<@\w+>)(?: has|'s got| is (?:getting|grabbing|doing|taking|picking up)) (.+)$/i;
+const SHORT_CLAIM = /^(?:me|mine|i can|i will|i(?:'?m| am) on it|on it|will do)$/i;
 
 /**
  * Turn a free-text thread reply into a claim.
- *  - "I've got it" / "I'll grab both"          → author takes all outstanding pickups
- *  - "I'll get Wesley"                         → author takes pickups whose title mentions Wesley
- *  - "Warren's got it" (from Daniela)          → assigns to the other parent
- *  - "I can't" / chatter                       → null (ignored)
+ * "I've got it" requires a single-pickup day. "I'll grab both" requires two.
+ * When the child or parent is ambiguous, leave the buttons available.
  */
 export function parseClaimReply(
   text: string,
   author: Parent,
-  outstanding: LogisticsEvent[],
+  pickups: LogisticsEvent[],
   slackIds: Partial<Record<Parent, string>> = {},
 ): ReplyClaim | null {
-  const t = text.replace(/[’‘]/g, "'").trim();
-  if (!t || !outstanding.length) return null;
-  if (!(CLAIM_RE.test(t) || /^(me|mine)\b[\s!.]*$/i.test(t)) || NEGATIVE_RE.test(t)) return null;
-
-  // Who is taking it?
+  if (!pickups.length) return null;
+  const t = text.trim().replace(/[’‘]/g, "'").replace(/ +/g, ' ').replace(/[.!]+$/, '');
   let parent: Parent = author;
-  const other = PARENTS.find((p) => p !== author)!;
-  const otherId = slackIds[other];
-  const mentionsOther =
-    new RegExp(`\\b${NAMES[other]}\\b`, 'i').test(t) || (otherId ? t.includes(`<@${otherId}>`) : false);
-  if (mentionsOther && !FIRST_PERSON_RE.test(t)) parent = other;
+  let target = SHORT_CLAIM.test(t) ? 'it' : SELF_CLAIM.exec(t)?.[1];
+  if (!target) {
+    const named = PARENT_CLAIM.exec(t);
+    if (!named) return null;
+    const matches = PARENTS.filter((p) =>
+      NAMES[p].toLowerCase() === named[1].toLowerCase() || (slackIds[p] && named[1] === `<@${slackIds[p]}>`));
+    if (matches.length !== 1) return null;
+    parent = matches[0];
+    target = named[2];
+  }
 
-  // Which pickups?
-  const kids = KIDS.filter((k) => new RegExp(`\\b${k}\\b`, 'i').test(t));
-  const mentionsKid = (e: LogisticsEvent, names: readonly string[]) =>
-    names.some((k) => new RegExp(`\\b${k}\\b`, 'i').test(`${e.title} ${e.description ?? ''}`));
-  let targets = kids.length ? outstanding.filter((e) => mentionsKid(e, kids)) : outstanding;
-  // Titles like "School pickup" don't name a kid — then "I'll get Wesley" just means "I've got it".
-  if (kids.length && !targets.length && !outstanding.some((e) => mentionsKid(e, KIDS))) targets = outstanding;
-  if (!targets.length) return null;
+  let targets = pickups;
+  if (/^(?:it|this|him|her|(?:the )?pickup)$/i.test(target)) {
+    if (targets.length !== 1) return null;
+  } else if (/^both(?: kids| pickups| of them)?$/i.test(target)) {
+    if (targets.length !== 2) return null;
+  } else if (!/^all(?: pickups| of them)?$/i.test(target)) {
+    const child = KIDS.find((kid) => kid.toLowerCase() === target.toLowerCase());
+    if (!child) return null;
+    targets = [];
+    for (const e of pickups) {
+      const names = KIDS.filter((kid) => new RegExp(`\\b${kid}\\b`, 'i').test(`${e.title} ${e.description ?? ''}`));
+      if (!names.includes(child)) continue;
+      if (names.length > 1 || targets.length) return null;
+      targets.push(e);
+    }
+    if (!targets.length) return null;
+  }
   return { parent, eventIds: targets.map((e) => e.id) };
 }

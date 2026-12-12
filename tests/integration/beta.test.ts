@@ -102,7 +102,9 @@ test('disposable Beta kitchen', { timeout: 240000 }, async t => {
     }).select('id').single(), 'insert test chore');
     const setDone = (done: boolean) => executeVoiceTool('set_chore_done', { chore: chore.id, done });
     assert.equal(((await setDone(true)).result as { ok: boolean }).ok, true);
-    unwrap(await db().from('wesley_chores').update({ verified_in_greenlight: true }).eq('id', chore.id), 'verify test chore');
+    const { greenlightSummary, choreReviewKey, markGreenlightVerified } = await import('../../lib/domain');
+    const snapshot = await greenlightSummary(todayISO(), todayISO());
+    assert.equal(await markGreenlightVerified(snapshot.start, snapshot.end, choreReviewKey(snapshot)), true);
     assert.equal(((await setDone(false)).result as { ok: boolean }).ok, false);
     const saved = unwrap<{ completed: boolean }>(await db().from('wesley_chores').select('completed')
       .eq('id', chore.id).single(), 'read test chore');
@@ -135,5 +137,35 @@ test('disposable Beta kitchen', { timeout: 240000 }, async t => {
     assert.equal(saved.linked_backlog_id, selected.ref);
     assert.equal(saved.chef, 'daniela');
     assert.equal(saved.claimed_via, 'voice');
+
+    const { setNotTonight, claimDinner } = await import('../../lib/domain');
+    const { needsDinnerOwner } = await import('../../lib/family');
+    await setNotTonight(saved.date, 'daniela', true, 'kiosk');
+    const open = (await board()).dinner;
+    assert.equal(needsDinnerOwner(open), true);
+    assert.equal(open.linked_backlog_id, selected.ref);
+    await claimDinner(saved.date, 'warren', 'kiosk');
+    const reclaimed = (await board()).dinner;
+    assert.equal(reclaimed.chef, 'warren');
+    assert.equal(reclaimed.recipe_name, saved.recipe_name);
+    assert.equal(reclaimed.linked_backlog_id, selected.ref);
+  });
+
+  await t.test('concurrent pickup claims only give one parent the assignment', async () => {
+    const { assignLogistics } = await import('../../lib/domain');
+    const { db, unwrap } = await import('../../lib/supabase/server');
+    const { todayISO } = await import('../../lib/time');
+    const start = new Date(Date.now() + 15 * 60_000);
+    const row = unwrap<{ id: string }>(await db().from('family_logistics').insert({
+      external_event_id: 'synthetic-pickup', source_calendar: 'family_google', title: 'Synthetic pickup',
+      start_time: start.toISOString(), end_time: new Date(start.getTime() + 15 * 60_000).toISOString(),
+      logistics_type: 'pickup', assigned_parent: 'unassigned',
+    }).select('id').single(), 'insert test pickup');
+    const parents = ['warren', 'daniela'] as const;
+    const results = await Promise.all(parents.map(parent => assignLogistics(row.id, parent, todayISO(start))));
+    assert.equal(results.filter(Boolean).length, 1);
+    const saved = unwrap<{ assigned_parent: string }>(await db().from('family_logistics').select('assigned_parent')
+      .eq('id', row.id).single(), 'read pickup');
+    assert.equal(saved.assigned_parent, parents[results.indexOf(true)]);
   });
 });

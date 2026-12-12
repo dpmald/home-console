@@ -40,6 +40,32 @@ test('pickup replies preserve refusals, the named child and an explicitly named 
   assert.equal(parseClaimReply('I can’t get Wesley', 'daniela', all), null);
   assert.deepEqual(parseClaimReply('I’ll get Wesley', 'daniela', all), { parent: 'daniela', eventIds: ['pickup'] });
   assert.deepEqual(parseClaimReply('Warren has both', 'daniela', all), { parent: 'warren', eventIds: ['pickup', 'second'] });
+  assert.deepEqual(parseClaimReply('I’ve got it!', 'warren', [pickup]), { parent: 'warren', eventIds: ['pickup'] });
+  assert.deepEqual(parseClaimReply('<@U123> is picking up Lachlan.', 'warren', all, { daniela: 'U123' }),
+    { parent: 'daniela', eventIds: ['second'] });
+});
+
+test('pickup replies ignore questions, conditional offers, directions and unrelated chatter', () => {
+  for (const text of [
+    'I can get Wesley?', 'Can you get Wesley?', 'I have a meeting', 'I’m on a call', 'I will be late',
+    'I’ve got it if I finish in time', 'I can get Wesley but not today', 'I’ll ask Warren',
+    'I’ll get groceries', 'Warren, can you take it', 'Warren can get Wesley', 'Tell Warren he has it',
+    'Not sure I can get Wesley', 'I got it wrong', 'I’ll get Wesley. Actually I can’t.', '<@UNKNOWN> has it',
+  ]) {
+    assert.equal(parseClaimReply(text, 'daniela', [pickup]), null, text);
+  }
+});
+
+test('ambiguous pickup targets stay unassigned until a specific claim', () => {
+  const generic = { ...pickup, id: 'generic', title: 'School pickup' };
+  const shared = { ...pickup, id: 'shared', title: 'Wesley & Lachlan pickup' };
+  assert.equal(parseClaimReply('I’ve got it', 'daniela', [pickup, generic]), null);
+  assert.equal(parseClaimReply('I’ll get Wesley', 'daniela', [generic]), null);
+  assert.equal(parseClaimReply('I’ll get Wesley', 'daniela', [shared]), null);
+  assert.equal(parseClaimReply('I’ll get Wesley', 'daniela', [shared, pickup]), null);
+  assert.equal(parseClaimReply('I’ll get Wesley', 'daniela', [pickup, { ...pickup, id: 'duplicate' }]), null);
+  assert.equal(parseClaimReply('I’ll grab both', 'daniela', [pickup, generic, shared]), null);
+  assert.equal(parseClaimReply('<@U123> has it', 'daniela', [pickup], { warren: 'U123', daniela: 'U123' }), null);
 });
 
 test('calendar claim updates preserve the household note through reassignment and release', () => {

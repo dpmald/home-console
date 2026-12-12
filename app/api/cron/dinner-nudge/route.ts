@@ -1,8 +1,10 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { cronGate } from '@/lib/cron';
 import { getKitchenState } from '@/lib/domain';
-import { claimRun, releaseRun, saveRunMessage } from '@/lib/runs';
-import { CHANNELS, postMessage } from '@/lib/slack/api';
+import { needsDinnerOwner } from '@/lib/family';
+import { claimRun } from '@/lib/runs';
+import { postReminder } from '@/lib/slack/reminders';
+import { CHANNELS } from '@/lib/slack/api';
 import { nudgeBlocks } from '@/lib/slack/blocks';
 import { todayISO } from '@/lib/time';
 
@@ -15,14 +17,12 @@ export async function GET(req: NextRequest) {
 
   const date = todayISO();
   const state = await getKitchenState(date);
-  if (state.dinner.status !== 'unclaimed') return NextResponse.json({ skipped: 'dinner already claimed' });
-  if (!(await claimRun('dinner-nudge', date))) return NextResponse.json({ skipped: 'already nudged today' });
-  try {
-    const msg = await postMessage(CHANNELS.food(), "Dinner's still unclaimed!", nudgeBlocks(state));
-    await saveRunMessage('dinner-nudge', date, msg.channel, msg.ts);
-    return NextResponse.json({ ok: true, ts: msg.ts });
-  } catch (e) {
-    await releaseRun('dinner-nudge', date);
-    throw e;
+  if (!needsDinnerOwner(state.dinner)) {
+    await claimRun('dinner-nudge-covered', date);
+    return NextResponse.json({ skipped: 'dinner already covered' });
   }
+  const msg = await postReminder('dinner-nudge', date, {
+    channel: CHANNELS.food(), text: "Dinner still needs a cook", blocks: nudgeBlocks(state),
+  });
+  return NextResponse.json(msg ? { ok: true, ts: msg.ts } : { skipped: 'dinner nudge already reserved' });
 }
