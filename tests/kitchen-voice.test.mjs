@@ -33,6 +33,7 @@ test('one-breath Hey Kitchen audio, follow-ups and transient disconnect use the 
     window.voiceFixture = {
       tracks, messages, microphones, peers: [], audio, channel: null,
       createProviderPeer: () => new NativePeer(),
+      replyReceiver: () => clientPeer.getReceivers().find(receiver => receiver.track.kind === 'audio'),
       setConnectionState(state) {
         Object.defineProperty(clientPeer, 'connectionState', { configurable: true, value: state });
         clientPeer.dispatchEvent(new Event('connectionstatechange'));
@@ -192,6 +193,8 @@ test('one-breath Hey Kitchen audio, follow-ups and transient disconnect use the 
   const diagnostics = dialog.locator('details').filter({ hasText: 'Voice diagnostics' });
   await diagnostics.locator('summary').click();
   const metric = label => diagnostics.locator('dt', { hasText: label }).locator('+ dd');
+  assert.equal(await page.evaluate(() => window.voiceFixture.replyReceiver().jitterBufferTarget), 120);
+  assert.equal(await metric('Reply buffer target').textContent(), '120 ms');
   assert.match(await metric('Wake to ready').textContent(), /^\d+ ms$/);
   await metric('Speech end to local audio').filter({ hasText: /\d+ ms/ }).waitFor();
   assert.ok(parseInt(await metric('Speech end to reply stream').textContent(), 10) >= 700);
@@ -214,11 +217,21 @@ test('one-breath Hey Kitchen audio, follow-ups and transient disconnect use the 
   await page.waitForFunction(() => window.voiceFixture.tracks.every(t => t.readyState === 'ended'));
   assert.equal(await wake.getAttribute('aria-checked'), 'false');
   // Typed entry starts a new conversation without opening a microphone.
+  // Simulate a WebView that exposes the buffer control but rejects writes.
+  await page.evaluate(() => {
+    Object.defineProperty(RTCRtpReceiver.prototype, 'jitterBufferTarget', {
+      configurable: true,
+      set() { throw new DOMException('Unsupported', 'NotSupportedError'); },
+    });
+  });
   await dialog.getByRole('textbox').fill('Show my timers');
   await dialog.getByRole('button', { name: 'Send' }).click();
   await page.waitForFunction(() => window.voiceFixture.messages.some(m => m.item?.content?.[0]?.text === 'Show my timers'));
   assert.equal(sessions, 2);
   assert.deepEqual(replyOptions[1], { voice: 'cedar', speed: '0.85', timing: 'quick' });
+  assert.equal(await metric('Reply buffer target').textContent(), 'Automatic');
+  await page.waitForFunction(() => [...document.querySelectorAll('audio')].some(audio =>
+    audio.srcObject?.active && !audio.paused && audio.currentTime > 0));
   assert.equal(await page.evaluate(() => window.voiceFixture.tracks.length), 2);
   await page.setViewportSize({ width: 390, height: 844 });
   const panel = await dialog.boundingBox();

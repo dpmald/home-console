@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { configureReplyBuffer } from '../lib/voice/conversation';
 import { observeConversation, type VoiceDiagnostics } from '../lib/voice/diagnostics';
 
 function fixture(wakeDetectedAt?: number) {
@@ -12,6 +13,23 @@ function fixture(wakeDetectedAt?: number) {
 const vadEvent = (type: string, silence_duration_ms?: number) => ({
   type: 'session.updated',
   session: { audio: { input: { turn_detection: { type, silence_duration_ms } } } },
+});
+
+test('reply buffering reads back the target and falls back when a browser lacks or rejects control', () => {
+  const supported = { jitterBufferTarget: null as number | null };
+  assert.equal(configureReplyBuffer(supported), 120);
+  assert.equal(supported.jitterBufferTarget, 120);
+
+  const unsupported = {};
+  assert.equal(configureReplyBuffer(unsupported), null);
+  assert.equal('jitterBufferTarget' in unsupported, false);
+  assert.equal(configureReplyBuffer({
+    set jitterBufferTarget(_value: number) { throw new Error('Read-only receiver'); },
+  }), null);
+  assert.equal(configureReplyBuffer({
+    get jitterBufferTarget() { return null; },
+    set jitterBufferTarget(_value: number | null) { /* Ignored by the browser. */ },
+  }), null);
 });
 
 test('voice diagnostics time a wake and a spoken turn using the negotiated silence duration', () => {
@@ -63,7 +81,8 @@ test('local audio may arrive before the stream event; absent network counters st
     { type: 'inbound-rtp', kind: 'audio', packetsLost: 2, concealedSamples: 480 },
   ] } as unknown as RTCRtpReceiver;
   try {
-    f.observer.track(receiver, source, player);
+    f.observer.track(receiver, source, player, null);
+    assert.equal(f.latest().replyBufferTargetMs, null);
     await Promise.resolve();
     assert.equal(f.latest().packetsLost, 2);
     assert.equal(f.latest().concealedSamples, 480);

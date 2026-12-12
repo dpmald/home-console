@@ -4,6 +4,7 @@ export interface VoiceDiagnostics {
   silenceWindowMs?: number;
   replyStreamMs?: number;
   localAudioMs?: number;
+  replyBufferTargetMs?: number | null;
   interruptions: number;
   packetsLost?: number;
   packetsDiscarded?: number;
@@ -84,7 +85,9 @@ export function observeConversation(
         emit();
       }
     },
-    track(receiver: RTCRtpReceiver, output: AudioNode | undefined, audio: HTMLAudioElement) {
+    track(receiver: RTCRtpReceiver, output: AudioNode | undefined, audio: HTMLAudioElement, bufferTargetMs: number | null) {
+      snapshot.replyBufferTargetMs = bufferTargetMs;
+      emit();
       if (output) {
         try {
           analyser = output.context.createAnalyser();
