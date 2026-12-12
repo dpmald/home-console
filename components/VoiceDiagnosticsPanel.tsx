@@ -12,6 +12,8 @@ export function VoiceDiagnosticsPanel({ data }: { data: VoiceDiagnostics | null 
         <dt>Wake to ready</dt><dd>{milliseconds(data.wakeToReadyMs)}</dd>
         <dt>{baseline} to reply stream</dt><dd>{milliseconds(data.replyStreamMs)}</dd>
         <dt>{baseline} to local audio</dt><dd>{milliseconds(data.localAudioMs)}</dd>
+        <dt>Reply buffer target</dt>
+        <dd>{data.replyBufferTargetMs === null ? 'Automatic' : milliseconds(data.replyBufferTargetMs)}</dd>
         <dt>Speech interruptions</dt><dd>{data.interruptions}</dd>
         <dt>Audio packets lost</dt><dd>{data.packetsLost ?? '—'}</dd>
         <dt>Audio packets discarded</dt><dd>{data.packetsDiscarded ?? '—'}</dd>

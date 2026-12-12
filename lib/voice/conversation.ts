@@ -21,6 +21,19 @@ interface Callbacks {
 const UNCONFIRMED = 'The console could not confirm this action. Check the screen before trying it again.';
 const DISCONNECTED = 'Voice disconnected. Check the screen before retrying a change.';
 const DISCONNECT_GRACE_MS = 5000;
+const REPLY_BUFFER_TARGET_MS = 120;
+
+/** Request a playout cushion for late packets and report the browser's accepted target. */
+export function configureReplyBuffer(receiver: { jitterBufferTarget?: number | null }): number | null {
+  if (!('jitterBufferTarget' in receiver)) return null;
+  try {
+    receiver.jitterBufferTarget = REPLY_BUFFER_TARGET_MS;
+    return receiver.jitterBufferTarget ?? null;
+  } catch {
+    // Some WebViews expose the property but reject changes. Keep automatic playback.
+    return null;
+  }
+}
 
 function record(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value);
@@ -285,6 +298,7 @@ export function createConversation(
       peer = new RTCPeerConnection();
       peer.ontrack = event => {
         if (signal.aborted || event.track.kind !== 'audio') return;
+        const bufferTargetMs = configureReplyBuffer(event.receiver);
         const stream = new MediaStream([event.track]);
         let playback = stream;
         if (audioContext?.state === 'running') {
@@ -311,7 +325,7 @@ export function createConversation(
         }
         setReplyVolume(replyVolume);
         audio.srcObject = playback;
-        diagnostics.track(event.receiver, replyGain, audio);
+        diagnostics.track(event.receiver, replyGain, audio, bufferTargetMs);
         void audio.play().catch(() => end('Allow audio playback on this console, then tap Talk.'));
       };
       peer.onconnectionstatechange = () => {
