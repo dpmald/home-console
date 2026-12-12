@@ -15,7 +15,7 @@ export async function refreshDinnerMessages(date: string) {
     const live = runs.filter((r) => r.slack_channel && r.slack_ts);
     if (!live.length) return;
     const state = await getKitchenState(date);
-    for (const r of live) {
+    await Promise.all(live.map(async (r) => {
       const blocks =
         r.job === 'daily-standup'
           ? standupBlocks(state)
@@ -23,7 +23,7 @@ export async function refreshDinnerMessages(date: string) {
             ? pickupNudgeBlocks(state)
             : nudgeBlocks(state);
       await updateMessage(r.slack_channel!, r.slack_ts!, `Kitchen update for ${fmtDay(date)}`, blocks);
-    }
+    }));
   } catch (e) {
     console.error('refreshDinnerMessages failed', e);
   }

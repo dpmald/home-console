@@ -33,3 +33,16 @@ Dotty rechecks the successful PR workflow before dispatch and again before mergi
 ## Keeping guides current
 
 The context check covers the README, assistant instructions, collaboration, Beta, local development, testing and Dotty guides. For changes to documented behavior, edit the owning guide in the same PR. If an internal change leaves the guides accurate, explain why on a line beginning `Context unchanged:` in the PR description. The automated comparisons catch verifiable facts. Reviewers still assess whether the prose accurately explains the change.
+
+## Household reminders
+
+`node --import tsx --test tests/coordination.test.ts tests/family-schedule.test.ts` exercises real route handlers with a synthetic clock, Supabase responses and Slack responses. The offline browser tests also cover a failed claim, a successful claim and a parent backing out without losing the recipe.
+
+For a read-only check, run `npm run check:coordination` in a trusted server environment with the family variables already supplied. It defaults to yesterday. Pass one family date with `npm run check:coordination -- YYYY-MM-DD`. It checks bot authentication and reported scopes, then reads only `bot_runs`. It never loads a kitchen, runs a job, posts a message or prints secrets. Keep production credentials out of previews, tests and source control.
+
+- A receipt means Slack returned a channel and timestamp. Compare with the actual message in the intended channel and check parent interactivity separately. Device delivery and the n8n schedule require independent verification.
+- A covered record means the job checked and no alert was due. A later call can still send an alert if coverage changes.
+- A reservation without a receipt could be in flight or Slack might already have accepted the message. Inspect the destination and logs before considering a retry. An explicit Slack rejection releases the reservation.
+- A missing check after its hour warrants looking at production cron logs, including authentication errors. Older deployments did not record covered checks. Check the last Friday for the weekly audit. A separate reminder from another bot is not a Home Console receipt.
+
+The command exits nonzero for missing configuration, failed authentication, unavailable receipts or checks that are overdue. Never use `?force=1` as a health check. It can post a real household message.

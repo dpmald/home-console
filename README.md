@@ -16,9 +16,9 @@ See the [shared backlog](docs/BACKLOG.md) for open tasks, and [testing and PR ch
 |---|---|---|
 | **Database + Realtime** | [`supabase/migrations/0001_init.sql`](supabase/migrations/0001_init.sql), [`supabase/seed.sql`](supabase/seed.sql) | Postgres tables (`dinner_schedule`, `fridge_backlog`, `wesley_chores`, `wesley_chore_templates`, `family_logistics`, `grocery_items`, `cart_proposals`, `bot_runs`) with RLS locked down and a Postgres trigger that broadcasts instant change pings to the wall screen. |
 | **Shared Domain Logic** | [`lib/domain.ts`](lib/domain.ts), [`lib/cart.ts`](lib/cart.ts), [`lib/time.ts`](lib/time.ts) | Single source of truth used by Slack, the Cozyla touchscreen, voice, and crons so every surface stays in sync. |
-| **Slack Block Kit + Sync** | [`lib/slack/blocks.ts`](lib/slack/blocks.ts), [`lib/slack/sync.ts`](lib/slack/sync.ts), [`app/api/slack/interactions/route.ts`](app/api/slack/interactions/route.ts) | Signature-verified webhook (`<300 ms` ack via Next.js `after()`), two-way message refresh whenever the wall screen or voice updates dinner/logistics. |
+| **Slack Block Kit + Sync** | [`lib/slack/blocks.ts`](lib/slack/blocks.ts), [`lib/slack/sync.ts`](lib/slack/sync.ts), [`app/api/slack/interactions/route.ts`](app/api/slack/interactions/route.ts) | Signed interactions from a mapped parent. After a change, the wall, voice and Slack refresh the same saved plan. |
 | **Automated Workflows (Crons)** | [`app/api/cron/daily-standup/route.ts`](app/api/cron/daily-standup/route.ts), [`app/api/cron/dinner-nudge/route.ts`](app/api/cron/dinner-nudge/route.ts), [`app/api/cron/greenlight-audit/route.ts`](app/api/cron/greenlight-audit/route.ts), [`vercel.json`](vercel.json) | 9 AM daily standup, 2 PM unclaimed-dinner nudge, and Friday 6 PM Greenlight chore audit (DST-safe + idempotent via `bot_runs`). |
-| **Pickup Nudge (#calendar)** | [`app/api/cron/pickup-nudge/route.ts`](app/api/cron/pickup-nudge/route.ts), [`lib/pickups.ts`](lib/pickups.ts) | 2 PM: if any of today's school pickups is unclaimed, @-mentions Daniela + Warren in `#calendar` with claim buttons. Polled every 10 min by n8n (2–7 PM) to read thread replies ("I've got it", "I'll get Wesley", "Warren has both") and claim them; one follow-up ping at 4 PM if anything is still open. |
+| **Pickup Nudge (#calendar)** | [`app/api/cron/pickup-nudge/route.ts`](app/api/cron/pickup-nudge/route.ts), [`lib/pickups.ts`](lib/pickups.ts) | Family pickups still open at 2 PM get claim buttons. At 4 PM the console checks again and sends one follow-up if needed. Optional n8n polling can check replies more often. |
 | **Warren's Recipe Agent Gate** | [`app/api/recipes/context/route.ts`](app/api/recipes/context/route.ts), [`app/api/recipes/propose-cart/route.ts`](app/api/recipes/propose-cart/route.ts), [`app/api/recipes/proposals/[id]/route.ts`](app/api/recipes/proposals/[id]/route.ts) | Reads `fridge_backlog`, prioritizes recipes that use existing perishables, scales recipe count down by uncooked meals, deduplicates ingredients, folds in household requests, and gates ordering behind a Slack **Approve / Hold** button. |
 | **Outlook + Google Calendar Sync** | [`app/api/logistics/sync/route.ts`](app/api/logistics/sync/route.ts) | Webhook for n8n/Make that merges Warren's Outlook + Daniela's Google Calendar, auto-classifies `pickup` / `appointment` / `late_office`, and preserves manual parent assignments. |
 | **24" Cozyla Touchscreen UI + Voice + NPR** | [`app/page.tsx`](app/page.tsx), [`components/KioskBoard.tsx`](components/KioskBoard.tsx), [`components/VoiceOrb.tsx`](components/VoiceOrb.tsx), [`app/api/voice/session/route.ts`](app/api/voice/session/route.ts), [`app/api/voice/tool/route.ts`](app/api/voice/tool/route.ts) | Landscape 1080p/QHD dark board with one-tap dinner claim, `"not tonight"` toggles, aging fridge backlog badges, pickup assignment buttons, Wesley's chore tiles, multi-timer chime, NPR live stream, and WebRTC OpenAI Realtime voice assistant. |
@@ -35,8 +35,24 @@ See the [shared backlog](docs/BACKLOG.md) for open tasks, and [testing and PR ch
 ### 2. Slack App
 1. Go to `https://api.slack.com/apps` → **Create New App** → **From an app manifest** and paste [`slack-app-manifest.yaml`](slack-app-manifest.yaml) (replace `YOUR-VERCEL-DOMAIN`).
 2. Install to your workspace and copy **Bot User OAuth Token** (`SLACK_BOT_TOKEN`) and **Signing Secret** (`SLACK_SIGNING_SECRET`).
-3. Invite `@antigravity` to `#logistics`, `#food`, and `#calendar`.
-4. Copy Daniela's and Warren's Slack Member IDs into `SLACK_USER_DANIELA` and `SLACK_USER_WARREN`.
+3. Set `SLACK_CHANNEL_LOGISTICS` (standup), `SLACK_CHANNEL_FOOD` (dinner), `SLACK_CHANNEL_CALENDAR` (pickups) and `SLACK_CHANNEL_CHORES` (audit) to the intended family channel IDs. Invite the Home Console app to each. Chores default to the logistics destination. Confirm the destinations before enabling delivery.
+4. Set `SLACK_USER_DANIELA` and `SLACK_USER_WARREN` to two different Slack member IDs. Only the mapped parents can act on signed Slack buttons. Enable interactivity at `/api/slack/interactions` on the family deployment.
+5. Set a random server-only `CRON_SECRET` on the family deployment. Vercel sends it in the authorization header on each scheduled request. Redeploy through the [normal release workflow](docs/COLLABORATION.md) after configuration. Dotty's PR approval credentials are separate.
+
+### Household reminders
+
+The two-day wall calendar stays visible. The morning briefing and voice overview use the current family day. Times below are Eastern. [Vercel Hobby](https://vercel.com/docs/cron-jobs/usage-and-pricing) runs jobs within the scheduled hour. [UTC slots](vercel.json) cover standard and daylight time. If you customize the local hours or timezone, adjust the UTC slots too.
+
+| Local window | What happens |
+|---|---|
+| Daily 9 AM | Today's logistics, conflicts, fridge backlog, chores and dinner choices appear together. Pickup buttons are for unfinished, unclaimed Family Calendar pickups. |
+| Daily 2 PM | Both parents get a dinner reminder if the cook is missing, even when a recipe is selected. In **Family**, use **can’t cook tonight** to step back without losing the dish. Takeout, leftovers and cooked meals need no cook. |
+| Daily 2 PM and 4 PM | A separate pickup reminder covers remaining unclaimed family pickups. The later check can send one follow-up. If the first alert is late, it counts as the follow-up. Finished pickups are excluded. |
+| Friday 6 PM | Review the last seven days of recorded chores, including paid items. Reconcile in Greenlight, then confirm in Slack. A changed checklist needs fresh review. Home Console records the review without moving money or updating Greenlight. |
+
+Tap a name for immediate pickup assignment. Thread replies take effect only after confirmation. The optional n8n workflow can call `GET /api/cron/pickup-nudge` with the cron bearer token every ten minutes from 2 PM until 7 PM. Scheduled checks alone can miss late replies. Use “I’ll get Wesley” for a specific pickup, “Warren has both” for two or “I’ve got it” on a single-pickup day. If Slack thread access fails, use the buttons.
+
+See [read-only delivery checks](docs/TESTING.md#household-reminders) for configuration, recorded skips and Slack receipts.
 
 ### Shared household grocery requests
 

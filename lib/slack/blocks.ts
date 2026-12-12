@@ -1,9 +1,9 @@
 // Block Kit builders. Every message is rebuilt from current DB state, so a
 // tap on the kiosk and a click in Slack always converge on the same view.
-import { NAMES, PARENTS, isClaimableLogistics, isParent } from '../family';
+import { NAMES, PARENTS, isClaimableLogistics, isParent, needsDinnerOwner, ownerOfCalendar, todaysLogistics } from '../family';
 import { daysBetween, fmtDay, fmtShortDate, fmtTime } from '../time';
 import type { BacklogItem, CartProposal, DinnerRow, KitchenState } from '../types';
-import type { GreenlightSummary } from '../domain';
+import { choreReviewKey, type GreenlightSummary } from '../domain';
 import { mention } from './api';
 import { outstandingPickups, todaysPickups } from '../pickups';
 
@@ -29,9 +29,12 @@ const TYPE_ICON = { pickup: '🚗', appointment: '🩺', late_office: '🏢', ge
 export function dinnerLine(d: DinnerRow): string {
   const recipe = d.recipe_name ? `*${esc(d.recipe_name)}*` : '';
   const fromFridge = d.linked_backlog_id ? ' _(from the fridge backlog)_' : '';
+  if (d.chef === 'takeout' && d.recipe_name === 'Leftovers') return '🍽️ Leftovers tonight.';
   if (d.chef === 'takeout') return d.status === 'cooked' ? '🥡 Takeout / fend — done.' : '🥡 Takeout / fend for yourselves tonight.';
-  if (d.status === 'unclaimed') return '_Nobody has claimed dinner yet._';
-  const who = isParent(d.chef) ? `*${NAMES[d.chef]}*` : '_Someone (unclaimed)_';
+  if (needsDinnerOwner(d)) {
+    return recipe ? `${recipe}${fromFridge} — _still needs a cook._` : '_Nobody has claimed dinner yet._';
+  }
+  const who = isParent(d.chef) ? `*${NAMES[d.chef]}*` : 'Someone';
   if (d.status === 'cooked') return `✅ ${who} cooked ${recipe || 'dinner'}${fromFridge}.`;
   return `👩‍🍳 ${who} is cooking ${recipe || 'tonight'}${fromFridge}.`;
 }
@@ -94,7 +97,7 @@ export function backlogLine(b: BacklogItem, today: string): string {
 }
 
 // ───────────────────────────── Standup ─────────────────────────────
-export function standupBlocks(s: KitchenState): Block[] {
+export function standupBlocks(s: KitchenState, now = new Date()): Block[] {
   const blocks: Block[] = [header(`☀️ Good morning — ${fmtDay(s.date)}`), ...dinnerBlocks(s), divider];
 
   blocks.push(
@@ -104,22 +107,22 @@ export function standupBlocks(s: KitchenState): Block[] {
   );
   blocks.push(divider);
 
-  const important = s.events.filter((e) => e.logistics_type !== 'general');
-  const general = s.events.filter((e) => e.logistics_type === 'general');
-  const lines = important.map(
-    (e) =>
-      `${TYPE_ICON[e.logistics_type]} *${fmtTime(e.start_time)}* ${esc(e.title)} — ${
-        e.assigned_parent === 'unassigned' ? '❓ _needs an owner_' : `👤 ${NAMES[e.assigned_parent]}`
-      }`,
-  );
+  const { events: today, conflicts } = todaysLogistics(s);
+  const important = today.filter((e) => e.logistics_type !== 'general');
+  const general = today.filter((e) => e.logistics_type === 'general');
+  const lines = important.map((e) => {
+    const parent = isParent(e.assigned_parent) ? e.assigned_parent : ownerOfCalendar(e.source_calendar);
+    const owner = parent ? ` — 👤 ${NAMES[parent]}` : isClaimableLogistics(e) && Date.parse(e.end_time) > now.getTime() ? ' — ❓ _needs an owner_' : '';
+    return `${TYPE_ICON[e.logistics_type]} *${fmtTime(e.start_time)}* ${esc(e.title)}${owner}`;
+  });
   if (general.length) lines.push(`📅 ${general.length} other calendar event${general.length === 1 ? '' : 's'}`);
   blocks.push(md(`*🚗 Today's logistics*\n${lines.join('\n') || '_Nothing on either calendar today._'}`));
 
-  const clashes = s.conflicts.filter((c) => c.kind === 'clash');
+  const clashes = conflicts.filter((c) => c.kind === 'clash');
   if (clashes.length) blocks.push(md(`*⚠️ Conflicts*\n${clashes.map((c) => `• ${esc(c.message)}`).join('\n')}`));
 
   important
-    .filter((e) => isClaimableLogistics(e) && e.assigned_parent === 'unassigned')
+    .filter((e) => isClaimableLogistics(e) && e.assigned_parent === 'unassigned' && Date.parse(e.end_time) > now.getTime())
     .slice(0, 8)
     .forEach((e, i) => {
       blocks.push(ctx(`Who's got *${fmtTime(e.start_time)} ${esc(e.title)}*?`));
@@ -147,9 +150,9 @@ export function pickupNudgeBlocks(s: KitchenState, now = new Date()): Block[] {
       ? md(
           `⏰ *${open.length === 1 ? 'A pickup still needs' : 'Pickups still need'} an owner today.* ${mention('daniela')} ${mention('warren')}`,
         )
-      : md("✅ *All of today's pickups are covered.*"),
+      : md("✅ *No remaining pickups need an owner.*"),
   ];
-  const lines = pickups.map(
+  const lines = pickups.filter(e => Date.parse(e.end_time) > now.getTime()).map(
     (e) =>
       `🚗 *${fmtTime(e.start_time)}* ${esc(e.title)} — ${
         e.assigned_parent === 'unassigned' ? '❓ _unclaimed_' : `👤 ${NAMES[e.assigned_parent]}`
@@ -165,15 +168,15 @@ export function pickupNudgeBlocks(s: KitchenState, now = new Date()): Block[] {
     });
   });
   if (open.length) {
-    blocks.push(ctx('Tap a name, or reply in the thread — e.g. "I\'ve got it", "I\'ll get Wesley", "Warren has both".'));
+    blocks.push(ctx('Tap a name to claim now. Thread replies like “I’ll get Wesley” count only after confirmation.'));
   }
   return blocks;
 }
 
 export function nudgeBlocks(s: KitchenState): Block[] {
   const top =
-    s.dinner.status === 'unclaimed'
-      ? md(`⏰ *It's 2 PM and dinner is still unclaimed.* ${mention('daniela')} ${mention('warren')}`)
+    needsDinnerOwner(s.dinner)
+      ? md(`⏰ *Dinner still needs a cook.* ${mention('daniela')} ${mention('warren')}`)
       : md('✅ *Dinner is sorted.*');
   return [top, ...dinnerBlocks(s)];
 }
@@ -230,7 +233,7 @@ export function cartBlocks(p: CartProposal): Block[] {
 }
 
 // ──────────────────────────── Greenlight ────────────────────────────
-export function greenlightBlocks(g: GreenlightSummary): Block[] {
+export function greenlightBlocks(g: GreenlightSummary, changed = false): Block[] {
   const allChores = g.days.flatMap((d) => d.chores);
   const allowanceChores = allChores.filter((c) => (c.reward_cents ?? 0) === 0);
   const allowanceDone = allowanceChores.filter((c) => c.completed).length;
@@ -243,12 +246,17 @@ export function greenlightBlocks(g: GreenlightSummary): Block[] {
 
   const blocks: Block[] = [
     header(`💰 Wesley's chores — ${fmtShortDate(g.start)} to ${fmtShortDate(g.end)}`),
+    md(`${mention('daniela')} ${mention('warren')} · ${g.done}/${g.total} recorded chores completed`),
+  ];
+  if (changed) blocks.push(md('The checklist changed. Review these updated chores before confirming again.'));
+  if (!g.total) return [...blocks, ctx('No chores were recorded this week. Check the family board before payout.')];
+  blocks.push(
     md(
       `*Allowance:* ${allowanceDone}/${allowanceChores.length} done   ·   *Pay per chore:* $${(bonusCents / 100).toFixed(2)} of $${(
         bonusTotalCents / 100
       ).toFixed(2)} earned`,
     ),
-  ];
+  );
   const lines = g.days.map(
     (d) =>
       `*${fmtShortDate(d.date)}*  ${d.chores
@@ -258,15 +266,17 @@ export function greenlightBlocks(g: GreenlightSummary): Block[] {
         })
         .join('   ')}`,
   );
-  if (lines.length) blocks.push(md(lines.join('\n')));
-  blocks.push(ctx('Check these off in the Greenlight app before the allowance payout, then tap below.'));
+  blocks.push(...lines.map(md));
+  if (g.days.length < 7) blocks.push(ctx(`Chore records available for ${g.days.length} of 7 days.`));
+  if (!g.done) return [...blocks, ctx('No completed chores to reconcile.')];
+  if (!g.verified) blocks.push(ctx('Check these off in the Greenlight app before the allowance payout, then tap below.'));
   blocks.push(
     g.verified
       ? ctx('✅ Reconciled in Greenlight.')
       : {
           type: 'actions',
           block_id: 'greenlight_actions',
-          elements: [button('✅ Reconciled in Greenlight', 'greenlight_verified', JSON.stringify({ s: g.start, e: g.end }), 'primary')],
+          elements: [button('✅ Reconciled in Greenlight', 'greenlight_verified', JSON.stringify({ s: g.start, e: g.end, review: choreReviewKey(g) }), 'primary')],
         },
   );
   return blocks;

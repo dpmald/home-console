@@ -2,7 +2,7 @@
 
 Single source of truth for open work on `dpmald/home-console`, readable and updatable by both **Gemini (Daniela)** and **Codex (Warren)**.
 
-Last updated: December 5, 2026 (against `main` at `ed3c3c6`).
+Last updated: December 12, 2026 (against `main` at `dc06972`).
 
 ---
 
@@ -34,8 +34,8 @@ Last updated: December 5, 2026 (against `main` at `ed3c3c6`).
 | --- | --- | --- | --- | --- | --- |
 | **HC-03** | Remove false primary emphasis on "Takeout / Delivery" in Dinner Hub claim banner | Any | `Ready` | `components/KioskBoard.tsx` (~L3320) | In *State C ("Nobody has claimed dinner tonight")*, give all 4 dinner choice buttons uniform resting surface styling (`background: var(--surface)`, `border: 1.5px solid var(--border)`), differentiated by colored icon badges; reserve tinted fills exclusively for the selected state. |
 | **HC-04** | Make empty states in "Chores & Schedule" actionable and reclaim dead vertical space | Any | `Ready` | `components/KioskBoard.tsx` (~L4494, ~L4882) | Distinguish an empty schedule from a filter with no matches. Offer `Reset Filter` for the latter. Offer calendar refresh or chore loading where an existing authorized action supports it, with confirmation if loading creates records. Show a status for a confirmed load failure. Let the lower strips use available vertical space when the upper lists are empty. |
-| **HC-05** | Fix truncated right-rail headings and sub-12px micro-badges in Dinner Hub | Any | `Ready` | `components/KioskBoard.tsx` (Dinner Hub right rail: `UPCOMING`, `TAKEOUT`, `MEAL PLAN`) | Allow right-rail card titles (`Wed: Warren Coo...`) to wrap up to 2 lines and raise metadata/badge font sizes from `10–11px` to `12–13px` (`0.75rem–0.8125rem`) for 24" 1080p readability. |
-| **HC-06** | Show the actual dinner plan in the Dinner Hub `UPCOMING` card | Any | `Ready` | `components/KioskBoard.tsx`, `lib/domain.ts`, `lib/types.ts`, `lib/time.ts` | The date, lead cook, and scheduled count are hardcoded, and the current recipe subtitle comes from the fridge backlog. Read the dinner schedule for the next three family-local days and use those rows for the date range, next planned meal or cook, and count. Show an explicit empty state when the window has no plans. Check month rollover, zero plans, and a long meal name with **HC-05**. |
+| **HC-05** | Fix truncated right-rail headings and sub-12px micro-badges in Dinner Hub | Any | `Ready` | `components/KioskBoard.tsx` (Dinner Hub right rail: `FAMILY PICKUPS`, `TAKEOUT`, `MEAL PLAN`) | Allow right-rail card titles such as long pickup names to wrap up to 2 lines and raise metadata/badge font sizes from `10–11px` to `12–13px` (`0.75rem–0.8125rem`) for 24" 1080p readability. |
+| **HC-06** | Show the next three days in the Dinner Hub meal plan | Any | `Ready` | `components/KioskBoard.tsx`, `lib/domain.ts`, `lib/types.ts`, `lib/time.ts` | The former placeholder schedule now shows open pickups. The meal plan shows tonight only. Read the dinner schedule for the next three family-local days and use those rows for the date range, next planned meal or cook, and count. Show an explicit empty state when the window has no plans. Check month rollover, zero plans, and a long meal name with **HC-05**. |
 
 > **Coordination note:** `HC-03` through `HC-06` (and `HC-09`) all touch `components/KioskBoard.tsx`. Bundle related `KioskBoard.tsx` fixes into one PR or coordinate branches to avoid merge conflicts. Source audit: [critique/UI_CRITIQUE_BACKLOG.md](../critique/UI_CRITIQUE_BACKLOG.md).
 
@@ -75,7 +75,15 @@ Last updated: December 5, 2026 (against `main` at `ed3c3c6`).
 | ID | Task | Suggested Owner | Status | Reference | Details & Acceptance |
 | --- | --- | --- | --- | --- | --- |
 | **HC-12** | On-demand "Delivery Today" grocery checkout (Phase 2) | Unassigned | `Design Only` | [ON-DEMAND-GROCERY-CHECKOUT.md](ON-DEMAND-GROCERY-CHECKOUT.md) | Keep checkout visible until explicit order confirmation or **Close and keep cart**. Accept voice or touch approval of the verified total and delivery window, and require fresh approval if either changes. Build against simulated responses first. Verify provider quote, slot and checkout access before enabling purchases. |
-| **HC-18** | Keep the child’s chore checklist in one place and simplify Greenlight reconciliation | Daniela / Warren | `Design Only` | `lib/domain.ts`, `app/api/cron/greenlight-audit/route.ts`, `lib/slack/blocks.ts` | Keep the Cozyla checklist as the child's daily interaction. Confirm whether the household can use an official Greenlight integration before designing automatic sync. Otherwise evaluate whether the existing Friday parent review could make reconciliation quicker. Keep any Greenlight writes or money movement behind an explicit parent action. |
+| **HC-18** | Keep the child’s chore checklist in one place and simplify Greenlight reconciliation | Daniela / Warren | `Design Only` | `lib/domain.ts`, `app/api/cron/greenlight-audit/route.ts`, `lib/slack/blocks.ts` | Keep the Cozyla checklist as the child's daily interaction. Confirm whether the household can use an official Greenlight integration before designing automatic sync. The Friday parent review now summarizes recorded chores and requires a fresh review if the checklist changes. Keep any Greenlight writes or money movement behind an explicit parent action. |
+
+---
+
+## Household reminder rollout
+
+| ID | Task | Suggested Owner | Status | Reference | Details & Acceptance |
+| --- | --- | --- | --- | --- | --- |
+| **HC-19** | P1 · Confirm scheduled reminders reach the family | Warren / Daniela | `Needs Device/Manual Check` | [Read-only checks](TESTING.md#household-reminders), [setup](../README.md#2-slack-app) | Verify the intended private destinations and both parent mappings. Confirm the standup, conditional dinner and pickup checks, one pickup follow-up and the Friday audit against Slack and the recorded receipts. Confirm a parent button updates the board and that the optional reply poller works. Keep secrets and family messages out of the repository. |
 
 ---
 

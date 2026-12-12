@@ -1,9 +1,12 @@
 import { NAMES } from '../family';
 import type { Parent } from '../types';
 
+// Lost responses and 5xx errors may follow an accepted post.
+export class SlackRejected extends Error {}
+
 export async function slackApi(method: string, body: Record<string, unknown>, signal?: AbortSignal): Promise<any> {
   const token = process.env.SLACK_BOT_TOKEN;
-  if (!token) throw new Error('SLACK_BOT_TOKEN missing');
+  if (!token) throw new SlackRejected('SLACK_BOT_TOKEN missing');
   const r = await fetch(`https://slack.com/api/${method}`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json; charset=utf-8' },
@@ -11,7 +14,9 @@ export async function slackApi(method: string, body: Record<string, unknown>, si
     signal,
     cache: 'no-store',
   });
+  if (r.status === 429) throw new SlackRejected('Slack rate limited');
   const j = await r.json();
+  if (r.status < 500 && j.ok === false) throw new SlackRejected('Slack ' + method + ' rejected: ' + j.error);
   if (!r.ok || j.ok !== true) throw new Error(`Slack ${method} failed: ${j.error ?? r.status}`);
   return j;
 }
@@ -45,11 +50,12 @@ export interface SlackReply {
  */
 export async function getThreadReplies(channel: string, threadTs: string, oldest?: string): Promise<SlackReply[]> {
   const token = process.env.SLACK_BOT_TOKEN;
-  if (!token) throw new Error('SLACK_BOT_TOKEN missing');
+  if (!token) throw new SlackRejected('SLACK_BOT_TOKEN missing');
   const qs = new URLSearchParams({ channel, ts: threadTs, limit: '200' });
   if (oldest) qs.set('oldest', oldest);
   const r = await fetch(`https://slack.com/api/conversations.replies?${qs}`, {
     headers: { Authorization: `Bearer ${token}` },
+    signal: AbortSignal.timeout(4000),
     cache: 'no-store',
   });
   const j = await r.json();
@@ -76,6 +82,7 @@ export function mention(p: Parent): string {
 export function parentFromSlackUser(userId: string | undefined): Parent | null {
   if (!userId) return null;
   const ids = SLACK_IDS();
+  if (ids.daniela === ids.warren) return null;
   if (ids.daniela === userId) return 'daniela';
   if (ids.warren === userId) return 'warren';
   return null;
