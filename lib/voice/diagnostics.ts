@@ -1,10 +1,13 @@
-/** Numeric diagnostics for one conversation. All times are measured on this device. */
+/** Diagnostics for one conversation. All times are measured on this device. */
 export interface VoiceDiagnostics {
   wakeToReadyMs?: number;
   silenceWindowMs?: number;
   replyStreamMs?: number;
   localAudioMs?: number;
   replyBufferTargetMs?: number | null;
+  playbackPath?: 'direct' | 'player';
+  outputUnderruns?: number;
+  audioSuspensions?: number;
   interruptions: number;
   packetsLost?: number;
   packetsDiscarded?: number;
@@ -13,6 +16,14 @@ export interface VoiceDiagnostics {
 
 function object(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object';
+}
+
+function readUnderruns(context: BaseAudioContext | undefined) {
+  try {
+    // Optional on Android WebViews. Never report an unsupported counter as zero.
+    const stats = (context as { playbackStats?: { underrunEvents: number } } | undefined)?.playbackStats;
+    if (stats && Number.isFinite(stats.underrunEvents)) return stats.underrunEvents;
+  } catch { /* Playback diagnostics may be restricted. */ }
 }
 
 export function observeConversation(
@@ -28,7 +39,6 @@ export function observeConversation(
   let localTimingUnavailable = false;
   let streaming = false;
   let analyser: AnalyserNode | undefined;
-  let player: HTMLAudioElement | undefined;
   let localPoll: ReturnType<typeof setInterval> | undefined;
   let statsPoll: ReturnType<typeof setInterval> | undefined;
   let readStats: (() => Promise<void>) | undefined;
@@ -42,12 +52,12 @@ export function observeConversation(
   }
 
   function observeLocalAudio() {
-    if (localTimingUnavailable || !analyser || !player || turnEndedAt === undefined) return;
+    if (localTimingUnavailable || !analyser || turnEndedAt === undefined) return;
     const startedAt = now();
     let heardQuiet = false;
     const sample = () => {
       if (now() - startedAt > 10000) { stopLocalPoll(); return; }
-      if (!analyser || !player || player.paused || player.muted || analyser.context.state !== 'running') return;
+      if (!analyser || analyser.context.state !== 'running') return;
       analyser.getFloatTimeDomainData(levels);
       const active = levels.some(value => Math.abs(value) >= 0.001);
       levels.fill(0);
@@ -85,21 +95,37 @@ export function observeConversation(
         emit();
       }
     },
-    track(receiver: RTCRtpReceiver, output: AudioNode | undefined, audio: HTMLAudioElement, bufferTargetMs: number | null) {
+    suspended() {
+      snapshot.audioSuspensions = (snapshot.audioSuspensions ?? 0) + 1;
+      emit();
+    },
+    track(receiver: RTCRtpReceiver, output: AudioNode | undefined, bufferTargetMs: number | null) {
       snapshot.replyBufferTargetMs = bufferTargetMs;
+      snapshot.playbackPath = output ? 'direct' : 'player';
+      snapshot.audioSuspensions = output ? 0 : undefined;
+      // VoiceOrb reuses its AudioContext across calls. Subtract the pre-call total.
+      const baseline = readUnderruns(output?.context);
+      snapshot.outputUnderruns = baseline === undefined ? undefined : 0;
       emit();
       if (output) {
         try {
           analyser = output.context.createAnalyser();
           analyser.fftSize = levels.length;
           output.connect(analyser);
-          player = audio;
         } catch { /* Some WebViews only support media element playback. */ }
       }
-      if (typeof receiver.getStats !== 'function') return;
       let busy = false;
       readStats = async () => {
         if (busy || closed) return;
+        if (baseline !== undefined) {
+          const total = readUnderruns(output?.context);
+          const count = total === undefined || total < baseline ? undefined : total - baseline;
+          if (count !== snapshot.outputUnderruns) {
+            snapshot.outputUnderruns = count;
+            emit();
+          }
+        }
+        if (typeof receiver.getStats !== 'function') return;
         busy = true;
         try {
           const report = await receiver.getStats();
@@ -178,7 +204,6 @@ export function observeConversation(
       stopLocalPoll();
       clearInterval(statsPoll);
       analyser?.disconnect();
-      player = undefined;
       analyser = undefined;
     },
   };

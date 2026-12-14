@@ -2,7 +2,7 @@
 
 Single source of truth for open work on `dpmald/home-console`, readable and updatable by both **Gemini (Daniela)** and **Codex (Warren)**.
 
-Last updated: December 12, 2026 (against `main` at `dc06972`).
+Last updated: December 13, 2026 (against `main` at `4f7f8f5`).
 
 ---
 
@@ -23,7 +23,7 @@ Last updated: December 12, 2026 (against `main` at `dc06972`).
 
 | ID | Task | Suggested Owner | Status | Primary Files | Details & Acceptance |
 | --- | --- | --- | --- | --- | --- |
-| **HC-01** | Verify hands-free Kitchen Voice on the Cozyla | Any | `Needs Device/Manual Check` | `components/VoiceOrb.tsx`, `lib/voice/wake.ts`, `lib/voice/wake-phrase.ts`, `app/api/voice/session/route.ts` | The one-breath handoff and return to standby have automated coverage with recorded speech and browser WebRTC. On the Cozyla, say “Hey Kitchen, set a ten-minute timer” without pausing, confirm one timer, ask “How much time is left?”, then end the conversation and wake it again. Use Voice diagnostics to record wake-to-ready and reply timing in the kitchen. Coordinate any provider change with **HC-02**. |
+| **HC-01** | Verify hands-free Kitchen Voice and reply playback on the Cozyla | Any | `Needs Device/Manual Check` | `components/VoiceOrb.tsx`, `lib/voice/conversation.ts`, `lib/voice/wake.ts`, `lib/voice/wake-phrase.ts`, `app/api/voice/session/route.ts` | The one-breath handoff and return to standby have automated coverage with recorded speech and browser WebRTC. On the Cozyla, say “Hey Kitchen, set a ten-minute timer” without pausing, confirm one timer, ask “How much time is left?”, then end the conversation and wake it again. Record wake-to-ready and reply timing. Also [check for skipped words](TESTING.md#checking-voice) with Talk and compare output and packet counters. Coordinate any provider change with **HC-02**. |
 | **HC-02** | Consolidate all in-app LLM & voice calls onto a single Gemini source | Any | `Ready` | `app/api/voice/session/route.ts`, `app/api/voice/tool/route.ts`, `components/VoiceOrb.tsx`, `app/api/dinner-tips/route.ts`, `app/api/slack/dotty/route.ts`, `.env.example` | Kitchen Voice currently connects to OpenAI Realtime (`OPENAI_API_KEY` / GPT), while other app features use Gemini. Use the **HC-01** diagnosis as a baseline. Verify wake handoff and parity for calendar, dinner, timers, shared groceries, and Slack feedback in an isolated prototype before switching the live provider. |
 
 ---
