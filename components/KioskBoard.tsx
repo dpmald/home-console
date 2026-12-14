@@ -24,6 +24,7 @@ import type { BacklogLocation, KioskAction, KitchenState } from '@/lib/types';
 import { NYC_LAT, NYC_LON, parseOpenMeteoResponse, type Weather } from '@/lib/weather';
 import type { SpotifyNowPlaying } from '@/lib/spotify';
 import { VoiceOrb } from './VoiceOrb';
+import { SlackNotificationTest } from './SlackNotificationTest';
 import { createKitchenTimer, describeTimer, findKitchenTimer, remainingSeconds, updateKitchenTimer, type KitchenTimer } from '@/lib/voice/console-timers';
 import { hasVoiceRecipe, readViewRequest, recipeControl, type BoardSource, type MemberFilter, type ViewMode } from '@/lib/voice/console-view';
 import { createDinnerGuideLoader, type DinnerGuide, type GuideView } from '@/lib/dinner-guide';
@@ -4255,7 +4256,7 @@ export function KioskBoard({ initial, initialDemo = false, initialWeather, betaU
                     flexShrink: 0,
                   }}
                 >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
                     <h2 style={{ fontSize: '1.15rem', fontWeight: 800, letterSpacing: '-0.02em', color: 'var(--text)' }}>
                       Schedule • {fmtDay(eventDate)}
                     </h2>
@@ -4273,6 +4274,7 @@ export function KioskBoard({ initial, initialDemo = false, initialWeather, betaU
                     >
                       ● {scheduleIssues.length ? `${scheduleIssues.length} to review` : 'On Track'}
                     </span>
+                    {!beta && boardSource === 'saved' && <SlackNotificationTest />}
                   </div>
 
                   {/* Member & School Logistics Filter Pills (All / School / Daniela / Warren / Wesley / Lachlan) */}

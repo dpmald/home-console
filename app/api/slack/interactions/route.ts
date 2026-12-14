@@ -1,6 +1,6 @@
 import { after, NextResponse, type NextRequest } from 'next/server';
 import { verifySlackSignature } from '@/lib/slack/verify';
-import { parentFromSlackUser, updateMessage } from '@/lib/slack/api';
+import { CHANNELS, parentFromSlackUser, updateMessage } from '@/lib/slack/api';
 import { cartBlocks, greenlightBlocks } from '@/lib/slack/blocks';
 import { refreshDinnerMessages } from '@/lib/slack/sync';
 import {
@@ -50,6 +50,14 @@ async function handle(
   const via = `slack:${actorName}`;
 
   switch (kind) {
+    case 'notification_test': {
+      const { channel, ts } = msg;
+      if (channel && channel === CHANNELS.logistics() && ts && action.value === 'confirm') {
+        const text = 'Test confirmed. Home Console received your tap.';
+        after(() => updateMessage(channel, ts, text, [{ type: 'section', text: { type: 'plain_text', text } }]));
+      }
+      return;
+    }
     case 'dinner_claim': {
       if (arg !== 'daniela' && arg !== 'warren' && arg !== 'takeout') return;
       const date = String(action.value);

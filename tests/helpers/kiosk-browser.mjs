@@ -11,17 +11,21 @@ export async function openKitchen(t, options) {
   process.env.HOME_CONSOLE_GROCERY_DEVELOPMENT = '1';
   process.env.HOME_CONSOLE_BETA_URL = 'https://beta.example.test/beta';
   const { default: next } = await import('next');
-  const app = next({ dev: false, hostname: '127.0.0.1' });
-  await app.prepare();
-  const server = createServer(app.getRequestHandler()).listen(0, '127.0.0.1');
+  // Next normalizes loopback to localhost. Give the app the browser's actual origin
+  // so authenticated writes exercise the same origin check as production.
+  const server = createServer().listen(0, '127.0.0.1');
   await once(server, 'listening');
+  const port = server.address().port;
+  const app = next({ dev: false, hostname: 'localhost', port });
   t.after(async () => {
     server.closeAllConnections();
     await new Promise(resolve => server.close(resolve));
     await app.close();
   });
 
-  const origin = 'http://127.0.0.1:' + server.address().port;
+  await app.prepare();
+  server.on('request', app.getRequestHandler());
+  const origin = 'http://localhost:' + port;
   const browser = await chromium.launch({ channel: 'chrome' });
   t.after(() => browser.close());
   const page = await browser.newPage({ hasTouch: true, ...options });

@@ -36,6 +36,10 @@ The context check covers the README, assistant instructions, collaboration, Beta
 
 ## Household reminders
 
+`tests/slack-test-notification.test.ts` covers the protected test route. `tests/slack-notification.test.mjs` uses the built kitchen and a simulated Slack server response to check a single send, signed parent confirmation and a lost response. Both run offline.
+
+For an authorized live check on the production family display, follow [Send test notification](../README.md#household-reminders). Use an explicit channel ID in `SLACK_CHANNEL_LOGISTICS` and invite the family bot. The display reports success only when Slack returns that destination and a timestamp. The confirmation button requires the signing secret and two distinct parent IDs. Check the edited message in Slack to verify the return path. This test leaves `bot_runs` untouched. Verify the scheduler, other channels and device alerts separately.
+
 `node --import tsx --test tests/coordination.test.ts tests/family-schedule.test.ts` exercises real route handlers with a synthetic clock, Supabase responses and Slack responses. The offline browser tests also cover a failed claim, a successful claim and a parent backing out without losing the recipe.
 
 For a read-only check, run `npm run check:coordination` in a trusted server environment with the family variables already supplied. It defaults to yesterday. Pass one family date with `npm run check:coordination -- YYYY-MM-DD`. It checks bot authentication and reported scopes, then reads only `bot_runs`. It never loads a kitchen, runs a job, posts a message or prints secrets. Keep production credentials out of previews, tests and source control.
