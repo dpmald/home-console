@@ -66,6 +66,35 @@ test('semantic turn timing uses the observed endpoint and requires a spoken turn
   f.observer.close();
 });
 
+test('speaker stats count only this call and stay separate from speech interruptions', () => {
+  const stats = { underrunEvents: 9 };
+  const output = { context: { playbackStats: stats } } as unknown as AudioNode;
+  const f = fixture();
+  try {
+    f.observer.track({} as RTCRtpReceiver, output, 120);
+    assert.equal(f.latest().outputUnderruns, 0);
+    stats.underrunEvents += 2;
+    f.observer.suspended();
+    f.observer.event({ type: 'output_audio_buffer.stopped' });
+    assert.equal(f.latest().outputUnderruns, 2);
+    assert.equal(f.latest().audioSuspensions, 1);
+    assert.equal(f.latest().interruptions, 0);
+  } finally { f.observer.close(); }
+});
+
+test('restricted local counters do not disable packet diagnostics', async () => {
+  const output = { context: { get playbackStats() { throw new Error('Restricted'); } } } as unknown as AudioNode;
+  const f = fixture();
+  try {
+    f.observer.track({ getStats: async () => [
+      { type: 'inbound-rtp', kind: 'audio', packetsLost: 1 },
+    ] } as unknown as RTCRtpReceiver, output, null);
+    await Promise.resolve();
+    assert.equal(f.latest().outputUnderruns, undefined);
+    assert.equal(f.latest().packetsLost, 1);
+  } finally { f.observer.close(); }
+});
+
 test('local audio may arrive before the stream event; absent network counters stay unavailable', async () => {
   const f = fixture();
   let level = 0;
@@ -75,13 +104,14 @@ test('local audio may arrive before the stream event; absent network counters st
     disconnect() {},
   };
   const source = { context: { createAnalyser: () => analyser }, connect() {} } as unknown as AudioNode;
-  const player = { paused: false, muted: false } as HTMLAudioElement;
   const receiver = { getStats: async () => [
     { type: 'outbound-rtp', kind: 'audio', packetsLost: 99 },
     { type: 'inbound-rtp', kind: 'audio', packetsLost: 2, concealedSamples: 480 },
   ] } as unknown as RTCRtpReceiver;
   try {
-    f.observer.track(receiver, source, player, null);
+    f.observer.track(receiver, source, null);
+    assert.equal(f.latest().playbackPath, 'direct');
+    assert.equal(f.latest().outputUnderruns, undefined);
     assert.equal(f.latest().replyBufferTargetMs, null);
     await Promise.resolve();
     assert.equal(f.latest().packetsLost, 2);

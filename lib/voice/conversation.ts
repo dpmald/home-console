@@ -64,18 +64,27 @@ export function createConversation(
   let replyVolume = initialVolume;
   let replySource: MediaStreamAudioSourceNode | undefined;
   let replyGain: GainNode | undefined;
-  let replyOutputTrack: MediaStreamTrack | undefined;
-  let remoteAudio: HTMLAudioElement | undefined;
   const completedCalls = new Set<string>();
   const diagnostics = observeConversation(callbacks.onDiagnostics, callbacks.wakeDetectedAt);
 
   function setReplyVolume(volume: number) {
     replyVolume = volume;
     if (replyGain && audioContext) {
-      replyGain.gain.setTargetAtTime(volume, audioContext.currentTime, 0.025);
+      if (volume === 0) replyGain.gain.setValueAtTime(0, audioContext.currentTime);
+      else replyGain.gain.setTargetAtTime(volume, audioContext.currentTime, 0.025);
     }
-    audio.volume = replyGain ? 1 : volume;
-    audio.muted = volume === 0;
+    // With direct output the element only keeps the raw WebRTC track flowing in Chromium.
+    audio.muted = !!replyGain || volume === 0;
+    audio.volume = replyGain ? 0 : volume;
+  }
+
+  function recoverPlayback(event?: Event) {
+    if (!replyGain || !audioContext || signal.aborted || document.hidden) return;
+    if (audioContext.state !== 'running' && audioContext.state !== 'closed') {
+      if (event?.type === 'statechange') diagnostics.suspended();
+      void audioContext.resume().catch(() => {});
+    }
+    if (audio.paused && audio.srcObject) void audio.play().catch(() => {});
   }
 
   function close() {
@@ -92,11 +101,6 @@ export function createConversation(
     audio.srcObject = null;
     replySource?.disconnect();
     replyGain?.disconnect();
-    replyOutputTrack?.stop();
-    if (remoteAudio) {
-      remoteAudio.pause();
-      remoteAudio.srcObject = null;
-    }
   }
 
   function end(message?: string) {
@@ -230,6 +234,8 @@ export function createConversation(
         responseActive = true;
         break;
       case 'output_audio_buffer.started':
+        // A previous resume may have been blocked while the device was busy.
+        recoverPlayback();
         playing = true;
         callbacks.onStatus('speaking');
         break;
@@ -300,32 +306,28 @@ export function createConversation(
         if (signal.aborted || event.track.kind !== 'audio') return;
         const bufferTargetMs = configureReplyBuffer(event.receiver);
         const stream = new MediaStream([event.track]);
-        let playback = stream;
         if (audioContext?.state === 'running') {
-          // Attenuate the stream itself so platforms that ignore element.volume can still play softly.
+          // Keep hardware-independent volume, but avoid a second MediaStream and player
+          // that can skip ahead while WebRTC and the gain node keep producing audio.
           try {
             replySource = audioContext.createMediaStreamSource(stream);
             replyGain = audioContext.createGain();
             replyGain.gain.value = replyVolume;
-            const output = audioContext.createMediaStreamDestination();
-            replySource.connect(replyGain).connect(output);
-            playback = output.stream;
-            replyOutputTrack = output.stream.getAudioTracks()[0];
-            // Chromium needs an active media sink on the unprocessed WebRTC track to feed Web Audio.
-            remoteAudio = new Audio();
-            remoteAudio.muted = true;
-            remoteAudio.srcObject = stream;
-            void remoteAudio.play().catch(() => {});
+            replySource.connect(replyGain).connect(audioContext.destination);
           } catch {
             replySource?.disconnect();
             replyGain?.disconnect();
             replySource = undefined;
             replyGain = undefined;
           }
+          if (replyGain) {
+            audioContext.addEventListener('statechange', recoverPlayback, { signal });
+            audio.addEventListener('pause', recoverPlayback, { signal });
+          }
         }
         setReplyVolume(replyVolume);
-        audio.srcObject = playback;
-        diagnostics.track(event.receiver, replyGain, audio, bufferTargetMs);
+        audio.srcObject = stream;
+        diagnostics.track(event.receiver, replyGain, bufferTargetMs);
         void audio.play().catch(() => end('Allow audio playback on this console, then tap Talk.'));
       };
       peer.onconnectionstatechange = () => {

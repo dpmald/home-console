@@ -72,6 +72,8 @@ Open **Voice diagnostics** to see the wake-to-ready time, estimates for the late
 
 **Reply buffer target** shows **120 ms** when the browser accepts the request to smooth out uneven audio delivery. **Automatic** means the browser manages buffering on its own. Actual buffering varies with the connection.
 
+**Reply output** shows **Direct** when Kitchen sends volume-adjusted audio straight to the device through Web Audio. **Player** is the fallback when that path is unavailable. If a reply skips, check **Output underruns** (the device ran short of audio) and **Audio suspensions** (the local audio engine paused) alongside the packet counters. A dash means the measurement is unavailable.
+
 Try “What’s on our calendar tomorrow?”, “Who can cook tonight?”, or “Set a ten-minute pasta timer.” Then ask “How much time is left?” The assistant can use the screen you’re looking at, current household records and the console’s connected controls. Grocery requests use the shared list and its existing cart workflow. Warren handles checkout.
 
 To leave a development note, say **“Hey Kitchen, log a bug for Gemini. The Dinner button disappears when I rotate the screen.”** You can also say **“Feature request for Codex. Let me give each timer its own chime.”** Kitchen reads the note back and asks before posting. The Home Console bot adds one searchable message to the Slack backlog in **#home-console**, labeled **Bug** or **Feature request** and **Gemini (Daniela)** or **Codex (Warren)**. A successful reply confirms that Slack accepted the post for later triage.

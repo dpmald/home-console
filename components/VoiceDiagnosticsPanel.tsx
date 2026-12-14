@@ -14,6 +14,9 @@ export function VoiceDiagnosticsPanel({ data }: { data: VoiceDiagnostics | null 
         <dt>{baseline} to local audio</dt><dd>{milliseconds(data.localAudioMs)}</dd>
         <dt>Reply buffer target</dt>
         <dd>{data.replyBufferTargetMs === null ? 'Automatic' : milliseconds(data.replyBufferTargetMs)}</dd>
+        <dt>Reply output</dt><dd>{data.playbackPath === 'direct' ? 'Direct' : data.playbackPath === 'player' ? 'Player' : '—'}</dd>
+        <dt>Output underruns</dt><dd>{data.outputUnderruns ?? '—'}</dd>
+        <dt>Audio suspensions</dt><dd>{data.audioSuspensions ?? '—'}</dd>
         <dt>Speech interruptions</dt><dd>{data.interruptions}</dd>
         <dt>Audio packets lost</dt><dd>{data.packetsLost ?? '—'}</dd>
         <dt>Audio packets discarded</dt><dd>{data.packetsDiscarded ?? '—'}</dd>
@@ -22,7 +25,8 @@ export function VoiceDiagnosticsPanel({ data }: { data: VoiceDiagnostics | null 
       <p>Latest spoken turn on this device. {data.silenceWindowMs !== undefined &&
         `Speech end is estimated from the server event and its ${data.silenceWindowMs} ms silence setting. `}
         Reply timing excludes microphone upload and wake buffering. Local audio samples the playback signal before the speaker.
-        A dash means a measurement is unavailable. Counts cover this conversation.</p>
+        An underrun means the device ran short of audio to play. A dash means a measurement is unavailable.
+        Counts cover this conversation.</p>
     </> : <p>Start a conversation to see its measurements here.</p>}
   </details>;
 }

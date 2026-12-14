@@ -13,6 +13,25 @@ test('one-breath Hey Kitchen audio, follow-ups and transient disconnect use the 
   await page.evaluate(() => {
     const tracks = [];
     const audio = new AudioContext();
+    // Meter the signal sent to the speaker after volume control. The HTML
+    // element carries the unattenuated input and must always stay muted.
+    const connect = AudioNode.prototype.connect;
+    const replyGains = new WeakSet();
+    AudioNode.prototype.connect = function (node, ...rest) {
+      const result = connect.call(this, node, ...rest);
+      if (this instanceof MediaStreamAudioSourceNode && node instanceof GainNode) replyGains.add(node);
+      if (replyGains.has(this) && node === this.context.destination) {
+        const analyser = this.context.createAnalyser();
+        connect.call(this, analyser);
+        const samples = new Float32Array(analyser.fftSize);
+        window.replyContext = this.context;
+        window.measureReply = () => {
+          analyser.getFloatTimeDomainData(samples);
+          return Math.sqrt(samples.reduce((sum, value) => sum + value ** 2, 0) / samples.length);
+        };
+      }
+      return result;
+    };
     const microphones = [];
     const messages = [];
     let clientPeer;
@@ -133,21 +152,10 @@ test('one-breath Hey Kitchen audio, follow-ups and transient disconnect use the 
   await page.waitForFunction(() => window.voiceFixture.receivedMarkers.includes(4), undefined, { timeout: 8000 });
   assert.deepEqual(await page.evaluate(() => window.voiceFixture.receivedMarkers), [1, 2, 3, 4]);
 
-  await page.waitForFunction(() => [...document.querySelectorAll('audio')].some(audio => audio.srcObject));
-  await page.evaluate(() => {
-    const reply = [...document.querySelectorAll('audio')].find(element => element.srcObject);
-    const context = window.voiceFixture.audio;
-    const analyser = context.createAnalyser();
-    const silent = context.createGain();
-    silent.gain.value = 0;
-    context.createMediaStreamSource(reply.srcObject).connect(analyser).connect(silent).connect(context.destination);
-    const samples = new Float32Array(analyser.fftSize);
-    window.measureReply = () => {
-      analyser.getFloatTimeDomainData(samples);
-      return Math.sqrt(samples.reduce((sum, value) => sum + value ** 2, 0) / samples.length);
-    };
-  });
-  await page.waitForFunction(() => window.measureReply() > 0.035 && window.measureReply() < 0.25, undefined, { timeout: 8000 });
+  const trackActive = () => [...document.querySelectorAll('audio')].some(audio =>
+    audio.srcObject?.getAudioTracks()[0] === window.voiceFixture.replyReceiver().track && audio.muted && !audio.paused);
+  await page.waitForFunction(trackActive);
+  await page.waitForFunction(() => window.measureReply?.() > 0.035 && window.measureReply() < 0.25, undefined, { timeout: 8000 });
   await volume.press('Home');
   assert.equal(await volume.getAttribute('aria-valuetext'), 'Muted');
   await page.waitForFunction(() => window.measureReply() < 0.005, undefined, { timeout: 8000 });
@@ -195,9 +203,22 @@ test('one-breath Hey Kitchen audio, follow-ups and transient disconnect use the 
   const metric = label => diagnostics.locator('dt', { hasText: label }).locator('+ dd');
   assert.equal(await page.evaluate(() => window.voiceFixture.replyReceiver().jitterBufferTarget), 120);
   assert.equal(await metric('Reply buffer target').textContent(), '120 ms');
+  assert.equal(await metric('Reply output').textContent(), 'Direct');
   assert.match(await metric('Wake to ready').textContent(), /^\d+ ms$/);
   await metric('Speech end to local audio').filter({ hasText: /\d+ ms/ }).waitFor();
   assert.ok(parseInt(await metric('Speech end to reply stream').textContent(), 10) >= 700);
+  // Lose local playback mid-reply without interrupting the peer. Verify fresh
+  // audio after recovery, since an analyser can retain a pre-suspension frame.
+  await page.evaluate(() => [...document.querySelectorAll('audio')].find(el => el.srcObject).pause());
+  await page.waitForFunction(trackActive, undefined, { timeout: 3000 });
+  await page.evaluate(() => window.replyContext.suspend());
+  await metric('Audio suspensions').filter({ hasText: /^1$/ }).waitFor({ timeout: 3000 });
+  await page.waitForFunction(() => window.replyContext.state === 'running', undefined, { timeout: 3000 });
+  await page.evaluate(() => { window.voiceFixture.replyLevel.gain.value = 0; });
+  await page.waitForFunction(() => window.measureReply() < 0.001);
+  await page.evaluate(() => { window.voiceFixture.replyLevel.gain.value = 1; });
+  await page.waitForFunction(() => window.measureReply() > 0.02);
+  assert.equal(await metric('Speech interruptions').textContent(), '0');
   await provider({ type: 'input_audio_buffer.speech_started' });
   await dialog.getByRole('heading', { name: 'Listening' }).waitFor();
   await provider({ type: 'output_audio_buffer.cleared' });
@@ -209,6 +230,7 @@ test('one-breath Hey Kitchen audio, follow-ups and transient disconnect use the 
   assert.equal((await result('grocery1')).ok, false); // Isolated route rejects the write.
   await tool('end1', 'end_session', {});
   await dialog.waitFor({ state: 'hidden' });
+  assert.equal(await page.evaluate(() => [...document.querySelectorAll('audio')].some(el => el.srcObject)), false);
   await dock.getByRole('button', { name: 'Hey Kitchen on' }).waitFor();
   assert.deepEqual(await page.evaluate(() => window.voiceFixture.tracks.map(t => t.readyState)), ['ended', 'live']);
 
@@ -217,8 +239,9 @@ test('one-breath Hey Kitchen audio, follow-ups and transient disconnect use the 
   await page.waitForFunction(() => window.voiceFixture.tracks.every(t => t.readyState === 'ended'));
   assert.equal(await wake.getAttribute('aria-checked'), 'false');
   // Typed entry starts a new conversation without opening a microphone.
-  // Simulate a WebView that exposes the buffer control but rejects writes.
+  // Simulate a WebView without Web Audio input that also rejects buffer writes.
   await page.evaluate(() => {
+    AudioContext.prototype.createMediaStreamSource = () => { throw new DOMException('Unsupported', 'NotSupportedError'); };
     Object.defineProperty(RTCRtpReceiver.prototype, 'jitterBufferTarget', {
       configurable: true,
       set() { throw new DOMException('Unsupported', 'NotSupportedError'); },
@@ -230,8 +253,14 @@ test('one-breath Hey Kitchen audio, follow-ups and transient disconnect use the 
   assert.equal(sessions, 2);
   assert.deepEqual(replyOptions[1], { voice: 'cedar', speed: '0.85', timing: 'quick' });
   assert.equal(await metric('Reply buffer target').textContent(), 'Automatic');
+  assert.equal(await metric('Reply output').textContent(), 'Player');
+  assert.equal(await metric('Output underruns').textContent(), '—');
   await page.waitForFunction(() => [...document.querySelectorAll('audio')].some(audio =>
-    audio.srcObject?.active && !audio.paused && audio.currentTime > 0));
+    audio.srcObject?.active && !audio.paused && !audio.muted && audio.volume === 0.1 && audio.currentTime > 0));
+  await volume.press('Home');
+  await page.waitForFunction(() => [...document.querySelectorAll('audio')].some(audio => audio.srcObject && audio.muted));
+  await volume.press('ArrowRight');
+  await volume.press('ArrowRight');
   assert.equal(await page.evaluate(() => window.voiceFixture.tracks.length), 2);
   await page.setViewportSize({ width: 390, height: 844 });
   const panel = await dialog.boundingBox();
