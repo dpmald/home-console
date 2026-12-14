@@ -41,6 +41,8 @@ See the [shared backlog](docs/BACKLOG.md) for open tasks, and [testing and PR ch
 
 ### Household reminders
 
+To test Slack from an unlocked family display, open **Chores & Schedule** (**Family** on a phone), tap **Slack** beside the schedule, then **Send test notification**. This sends one real message to the morning briefing channel without sharing the schedule or changing family records. Check the sender and destination in Slack. Tap **Confirm test** there to verify that Home Console receives the signed response. The same message should change to **Test confirmed**. If delivery is uncertain, look in Slack before retrying.
+
 The two-day wall calendar stays visible. The morning briefing and voice overview use the current family day. Times below are Eastern. [Vercel Hobby](https://vercel.com/docs/cron-jobs/usage-and-pricing) runs jobs within the scheduled hour. [UTC slots](vercel.json) cover standard and daylight time. If you customize the local hours or timezone, adjust the UTC slots too.
 
 | Local window | What happens |

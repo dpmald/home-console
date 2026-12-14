@@ -83,7 +83,7 @@ Last updated: December 12, 2026 (against `main` at `dc06972`).
 
 | ID | Task | Suggested Owner | Status | Reference | Details & Acceptance |
 | --- | --- | --- | --- | --- | --- |
-| **HC-19** | P1 · Confirm scheduled reminders reach the family | Warren / Daniela | `Needs Device/Manual Check` | [Read-only checks](TESTING.md#household-reminders), [setup](../README.md#2-slack-app) | Verify the intended private destinations and both parent mappings. Confirm the standup, conditional dinner and pickup checks, one pickup follow-up and the Friday audit against Slack and the recorded receipts. Confirm a parent button updates the board and that the optional reply poller works. Keep secrets and family messages out of the repository. |
+| **HC-19** | P1 · Confirm scheduled reminders reach the family | Warren / Daniela | `Needs Device/Manual Check` | [Delivery checks](TESTING.md#household-reminders), [setup](../README.md#2-slack-app) | With permission, use **Send test notification** and **Confirm test** to check the briefing channel and signed actions. Verify the other private destinations and both parent mappings. Confirm the standup, conditional dinner and pickup checks, one pickup follow-up and the Friday audit against Slack and the recorded receipts. Confirm a parent button updates the board and that the optional reply poller works. Keep secrets and family messages out of the repository. |
 
 ---
 

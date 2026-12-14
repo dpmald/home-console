@@ -25,6 +25,14 @@ const button = (text: string, action_id: string, value: string, style?: 'primary
 
 const TYPE_ICON = { pickup: '🚗', appointment: '🩺', late_office: '🏢', general: '📅' } as const;
 
+export function notificationTestBlocks(interactive: boolean): Block[] {
+  const blocks = [md('*Home Console notification test*\nNo plans have changed.')];
+  if (interactive) {
+    blocks.push({ type: 'actions', elements: [button('Confirm test', 'notification_test', 'confirm')] });
+  }
+  return blocks;
+}
+
 // ───────────────────────────── Dinner ─────────────────────────────
 export function dinnerLine(d: DinnerRow): string {
   const recipe = d.recipe_name ? `*${esc(d.recipe_name)}*` : '';
