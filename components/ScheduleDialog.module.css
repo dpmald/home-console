@@ -25,6 +25,20 @@
 }
 .dialog p[data-tone="success"] { color: var(--emerald); }
 .dialog p[data-tone="warning"] { color: var(--warn-text); }
+.trigger[data-stale="true"] { color: var(--warn-text); background: var(--warn-surface); }
+.setup { display: grid; gap: 12px; }
+.setup button { min-height: 46px; white-space: normal; }
+.setup p { margin: 0; font-size: 0.93rem; }
+.setup textarea {
+  width: 100%;
+  padding: 10px;
+  background: var(--surface-tint);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  color: var(--text);
+  font-size: 1rem;
+}
+.setup + .actions { margin-top: 20px; }
 .actions { display: flex; justify-content: flex-end; gap: 12px; flex-wrap: wrap; }
 .actions button { min-height: 48px; }
 .actions button:disabled { opacity: 0.65; cursor: wait; }

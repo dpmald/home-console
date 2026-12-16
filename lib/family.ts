@@ -1,5 +1,10 @@
 import { dayBoundsUTC } from './time';
-import type { Assignee, DinnerRow, KitchenState, LogisticsType, Parent, SourceCalendar } from './types';
+import type { Assignee, DinnerRow, KitchenState, LogisticsEvent, LogisticsType, Parent, SourceCalendar } from './types';
+
+export const PHONE_BLOCK_PREFIX = 'iphone-work:';
+export function isPhoneBlock(event: LogisticsEvent) {
+  return event.source_calendar === 'warren_outlook' && event.external_event_id.startsWith(PHONE_BLOCK_PREFIX);
+}
 
 export const NAMES: Record<Parent, string> = { daniela: 'Daniela', warren: 'Warren' };
 export const KID = 'Wesley';

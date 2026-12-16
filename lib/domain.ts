@@ -2,9 +2,10 @@
 // so every surface behaves identically.
 import { createHash } from 'node:crypto';
 import { db, unwrap } from './supabase/server';
+import { workSchedule } from './work-availability';
 import { syncIcsCalendarsIfConfigured, updateGoogleCalendarEventDescription } from './gcal';
 import { addDays, dayBoundsUTC, dowOf, fmtTime, todayISO, zonedTimeToUtc } from './time';
-import { NAMES, formatClaimedDescription, isClaimableLogistics, isParent, ownerOfCalendar } from './family';
+import { NAMES, formatClaimedDescription, isClaimableLogistics, isParent, isPhoneBlock, ownerOfCalendar } from './family';
 import type {
   Assignee, BacklogItem, BacklogLocation, CartProposal, Chef, Chore, Conflict,
   DinnerRow, GroceryItem, KitchenState, LateNote, LogisticsEvent, Parent,
@@ -298,17 +299,22 @@ export async function eventsForDate(date: string): Promise<LogisticsEvent[]> {
 }
 
 export async function eventsInRange(firstDate: string, lastDate: string): Promise<LogisticsEvent[]> {
+  return (await scheduleInRange(firstDate, lastDate)).events;
+}
+
+async function scheduleInRange(firstDate: string, lastDate: string) {
   const [s] = dayBoundsUTC(firstDate);
   const [, e] = dayBoundsUTC(lastDate);
-  return unwrap(
-    await db()
+  const [work, result] = await Promise.all([
+    workSchedule(),
+    db()
       .from('family_logistics')
       .select('*')
       .lt('start_time', e.toISOString())
       .gt('end_time', s.toISOString())
       .order('start_time'),
-    'events',
-  );
+  ]);
+  return { events: unwrap<LogisticsEvent[]>(result, 'events').filter(work.include), workSync: work.status };
 }
 
 export async function assignLogistics(id: string, parent: Assignee, claimForDate?: string) {
@@ -317,6 +323,7 @@ export async function assignLogistics(id: string, parent: Assignee, claimForDate
     'get logistics event',
   );
   if (!existing) throw new Error('Logistics event missing');
+  if (isPhoneBlock(existing)) throw new Error('Work availability is read-only');
   // A Slack reply or old button must never take over a newer assignment.
   if (claimForDate && (!isClaimableLogistics(existing) || todayISO(new Date(existing.start_time)) !== claimForDate ||
     Date.parse(existing.end_time) <= Date.now() || existing.assigned_parent !== 'unassigned')) return false;
@@ -343,7 +350,9 @@ const overlaps = (a: LogisticsEvent, b: LogisticsEvent) =>
 export function computeConflicts(events: LogisticsEvent[]): Conflict[] {
   const out: Conflict[] = [];
   for (const ev of events) {
-    if (!isClaimableLogistics(ev)) continue;
+    const assignedAppointment = ev.source_calendar === 'family_google' && ev.logistics_type === 'appointment'
+      && ev.assigned_parent !== 'unassigned';
+    if (!isClaimableLogistics(ev) && !assignedAppointment) continue;
     if (ev.assigned_parent === 'unassigned') {
       out.push({ eventId: ev.id, kind: 'unassigned', message: `${fmtTime(ev.start_time)} ${ev.title} has no owner` });
       continue;
@@ -410,11 +419,11 @@ export async function recentOrders(limit = 3): Promise<CartProposal[]> {
 
 export async function getKitchenState(date = todayISO()): Promise<KitchenState> {
   await syncIcsCalendarsIfConfigured();
-  const [dinner, backlog, chores, events, groceries, orders] = await Promise.all([
+  const [dinner, backlog, chores, { events, workSync }, groceries, orders] = await Promise.all([
     getDinner(date),
     listBacklog(),
     listChores(date),
-    eventsForDate(date),
+    scheduleInRange(date, addDays(date, 1)),
     listGroceries(),
     recentOrders(),
   ]);
@@ -440,7 +449,7 @@ export async function getKitchenState(date = todayISO()): Promise<KitchenState> 
     }
   }
 
-  return { date, dinner, backlog, chores, events, conflicts, groceries, lateTonight, orders };
+  return { date, dinner, backlog, chores, events, conflicts, groceries, lateTonight, orders, workSync };
 }
 
 // ──────────────────────────── Utilities ────────────────────────────

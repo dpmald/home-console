@@ -104,6 +104,7 @@ export interface LateNote {
 }
 
 export interface KitchenState {
+  workSync?: { syncedAt: string | null; stale: boolean };
   date: string;
   dinner: DinnerRow;
   backlog: BacklogItem[];

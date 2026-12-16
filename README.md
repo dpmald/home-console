@@ -106,6 +106,8 @@ The wake detector runs locally while this board is visible. The first enable dow
 - Poll `GET /api/recipes/proposals/:id` (or set `RECIPE_AGENT_CALLBACK_URL`) to observe the meal proposal decision. Warren handles checkout.
 
 ### 4. n8n Calendar Bridge (Warren's Outlook + Daniela's Google Calendar)
+
+For work hours from Apple Calendar, use **Family → Work calendar** on the iPhone. [Set up Sync Work Hours](docs/IPHONE-WORK.md) to share only timed intervals with a dedicated key. Choose one source per work calendar to avoid duplicate events. The wall shows today and tomorrow, including clashes with assigned family pickups and appointments. The separate n8n integration below accepts event details.
 Create an n8n workflow running every 10 minutes:
 1. **Microsoft Outlook node** → get events for the next 7 days → map each to `{ external_event_id: "outlook:" + id, source_calendar: "warren_outlook", title: subject, start_time: start.dateTime, end_time: end.dateTime }`.
 2. **Google Calendar node** (work + personal) → get events for the next 7 days → map each to `{ external_event_id: "gcal:" + id, source_calendar: "daniela_google", title: summary, start_time: start.dateTime || start.date, end_time: end.dateTime || end.date }`.

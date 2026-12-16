@@ -7,6 +7,7 @@ import {
   SOURCE_LABEL,
   formatClaimedDescription,
   isClaimableLogistics,
+  isPhoneBlock,
   isParent,
   needsDinnerOwner,
   isSchoolLogisticsEvent,
@@ -25,6 +26,7 @@ import { NYC_LAT, NYC_LON, parseOpenMeteoResponse, type Weather } from '@/lib/we
 import type { SpotifyNowPlaying } from '@/lib/spotify';
 import { VoiceOrb } from './VoiceOrb';
 import { SlackNotificationTest } from './SlackNotificationTest';
+import { WorkCalendar } from './WorkCalendar';
 import { createKitchenTimer, describeTimer, findKitchenTimer, remainingSeconds, updateKitchenTimer, type KitchenTimer } from '@/lib/voice/console-timers';
 import { hasVoiceRecipe, readViewRequest, recipeControl, type BoardSource, type MemberFilter, type ViewMode } from '@/lib/voice/console-view';
 import { createDinnerGuideLoader, type DinnerGuide, type GuideView } from '@/lib/dinner-guide';
@@ -854,6 +856,7 @@ export function KioskBoard({ initial, initialDemo = false, initialWeather, betaU
   });
   const scheduleIssues = state.conflicts.filter(c => c.eventId && filteredEvents.some(ev =>
     ev.id === c.eventId && Date.parse(ev.end_time) > now.getTime()));
+  const scheduleWarning = scheduleIssues.length > 0 || state.workSync?.stale;
   const primaryEvent = filteredEvents[0] ?? state.events[0];
   const eventDate = primaryEvent ? todayISO(new Date(primaryEvent.start_time)) : state.date;
   const weatherIcon = weather?.current?.icon || 'sunny';
@@ -4267,14 +4270,15 @@ export function KioskBoard({ initial, initialDemo = false, initialWeather, betaU
                         fontWeight: 700,
                         padding: '3px 10px',
                         borderRadius: 999,
-                        background: scheduleIssues.length ? 'var(--warn-surface)' : 'var(--emerald-surface)',
-                        border: `1px solid ${scheduleIssues.length ? 'var(--warn-border)' : 'var(--emerald-border)'}`,
-                        color: scheduleIssues.length ? 'var(--warn-text)' : 'var(--emerald)',
+                        background: scheduleWarning ? 'var(--warn-surface)' : 'var(--emerald-surface)',
+                        border: `1px solid ${scheduleWarning ? 'var(--warn-border)' : 'var(--emerald-border)'}`,
+                        color: scheduleWarning ? 'var(--warn-text)' : 'var(--emerald)',
                       }}
                     >
-                      ● {scheduleIssues.length ? `${scheduleIssues.length} to review` : 'On Track'}
+                      ● {scheduleIssues.length ? `${scheduleIssues.length} to review` : state.workSync?.stale ? 'Check work hours' : 'On Track'}
                     </span>
                     {!beta && boardSource === 'saved' && <SlackNotificationTest />}
+                    {!beta && boardSource === 'saved' && state.workSync && <WorkCalendar status={state.workSync} />}
                   </div>
 
                   {/* Member & School Logistics Filter Pills (All / School / Daniela / Warren / Wesley / Lachlan) */}
@@ -4385,7 +4389,7 @@ export function KioskBoard({ initial, initialDemo = false, initialWeather, betaU
                           <div style={{ minWidth: 0 }}>
                             <div style={{ fontSize: '1.08rem', fontWeight: 700, lineHeight: 1.25 }}>{ev.title}</div>
                             <div style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', marginTop: 2 }}>
-                              {SOURCE_LABEL[ev.source_calendar]}{needsOwner && ' • Needs an owner'}
+                              {isPhoneBlock(ev) ? `Until ${fmtEventTime(ev.end_time, todayISO(new Date(ev.start_time)))} • iPhone` : SOURCE_LABEL[ev.source_calendar]}{needsOwner && ' • Needs an owner'}
                             </div>
                             {clash && (
                               <div style={{ fontSize: '0.9rem', color: 'var(--warn-text)', marginTop: 4 }}>
