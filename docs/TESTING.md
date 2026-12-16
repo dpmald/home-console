@@ -38,6 +38,8 @@ The context check covers the README, assistant instructions, collaboration, Beta
 
 ## Household reminders
 
+`tests/work-availability.test.ts` exercises device pairing, strict time-only uploads, retries, failed writes, stale data and schedule conflicts offline. `tests/work-calendar.test.mjs` checks setup on the wall and phone. The disposable PostgreSQL test grants its local test role access to sync receipts and cleanup, then verifies replacement and clearing while an unrelated pickup survives. Production and shared Beta permissions are unchanged. Only the on-device check in the [iPhone guide](./IPHONE-WORK.md) can confirm that Shortcuts selected the correct account and can run while locked.
+
 `tests/slack-test-notification.test.ts` covers the protected test route. `tests/slack-notification.test.mjs` uses the built kitchen and a simulated Slack server response to check a single send, signed parent confirmation and a lost response. Both run offline.
 
 For an authorized live check on the production family display, follow [Send test notification](../README.md#household-reminders). Use an explicit channel ID in `SLACK_CHANNEL_LOGISTICS` and invite the family bot. The display reports success only when Slack returns that destination and a timestamp. The confirmation button requires the signing secret and two distinct parent IDs. Check the edited message in Slack to verify the return path. This test leaves `bot_runs` untouched. Verify the scheduler, other channels and device alerts separately.

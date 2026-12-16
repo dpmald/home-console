@@ -1,7 +1,7 @@
 'use client';
 
 import { useRef, useState } from 'react';
-import styles from './SlackNotificationTest.module.css';
+import styles from './ScheduleDialog.module.css';
 
 const messages = {
   ready: 'Send one real message to the Slack channel for morning briefings. It won’t include family details or change your plans.',

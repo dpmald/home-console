@@ -168,4 +168,31 @@ test('disposable Beta kitchen', { timeout: 240000 }, async t => {
       .eq('id', row.id).single(), 'read pickup');
     assert.equal(saved.assigned_parent, parents[results.indexOf(true)]);
   });
+
+  await t.test('phone snapshots replace only staged iPhone rows in Postgres', async () => {
+    const { db, unwrap } = await import('../../lib/supabase/server');
+    const { authorizedWorkPhone, pairWorkPhone, parseWorkSnapshot, saveWorkSnapshot } = await import('../../lib/work-availability');
+    const key = await pairWorkPhone();
+    assert.ok(await authorizedWorkPhone(new Request('http://localhost', { headers: { authorization: 'Bearer ' + key } })));
+    const time = (minute: number) => new Date(Date.UTC(2026, 2, 9, 17, minute)).toISOString();
+    const publish = (minute: number, busy: string) => {
+      const capturedAt = time(minute);
+      const data = parseWorkSnapshot({ capturedAt, busy }, Date.parse(capturedAt));
+      assert.ok(data);
+      return saveWorkSnapshot(data);
+    };
+    const rows = async () => unwrap<{ title: string; start_time: string }[]>(await db().from('family_logistics')
+      .select('title,start_time').like('external_event_id', 'iphone-work:%'), 'read phone blocks');
+    assert.ok(await publish(0, time(30) + '|' + time(40)));
+    assert.ok(await publish(1, time(40) + '|' + time(50)));
+    assert.equal(await publish(0, 'EMPTY'), false);
+    const moved = await rows();
+    assert.equal(moved.length, 1);
+    assert.equal(moved[0].title, 'Warren — Busy');
+    assert.equal(Date.parse(moved[0].start_time), Date.parse(time(40)));
+    assert.ok(await publish(2, 'EMPTY'));
+    assert.deepEqual(await rows(), []);
+    assert.ok(unwrap(await db().from('family_logistics').select('id')
+      .eq('external_event_id', 'synthetic-pickup').single(), 'other feed preserved'));
+  });
 });

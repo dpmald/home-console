@@ -46,8 +46,10 @@ try {
     }
     await client.query(readFileSync('supabase/tests/kitchen_broadcast.sql', 'utf8'));
     console.log('PASS: unchanged writes stay quiet and kitchen broadcasts are deduplicated.');
+    // This role gets calendar cleanup rights only in the disposable PR database.
+    await prepareBetaSchema(database);
+    await client.query('grant select, insert, update, delete on bot_runs to beta_kiosk; grant delete on family_logistics to beta_kiosk');
   } finally { await client.end(); }
-  await prepareBetaSchema(database);
   compose('up', '-d', 'rest');
   for (let i = 0; ; i++) {
     const response = await fetch(rest.restUrl + '/wesley_chore_templates?select=id&limit=1', {
