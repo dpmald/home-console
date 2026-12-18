@@ -44,7 +44,8 @@ export function dinnerLine(d: DinnerRow): string {
   }
   const who = isParent(d.chef) ? `*${NAMES[d.chef]}*` : 'Someone';
   if (d.status === 'cooked') return `✅ ${who} cooked ${recipe || 'dinner'}${fromFridge}.`;
-  return `👩‍🍳 ${who} is cooking ${recipe || 'tonight'}${fromFridge}.`;
+  const icon = d.chef === 'daniela' ? '👩‍🍳💕' : d.chef === 'warren' ? '👨‍🍳☠️' : '🍳';
+  return `${icon} ${who} is cooking ${recipe || 'tonight'}${fromFridge}.`;
 }
 
 export function dinnerBlocks(s: KitchenState): Block[] {
@@ -61,8 +62,9 @@ export function dinnerBlocks(s: KitchenState): Block[] {
 
   if (d.status !== 'cooked') {
     const els: Block[] = [
-      button("🙋‍♀️ Daniela's cooking", 'dinner_claim:daniela', s.date, d.chef === 'daniela' ? 'primary' : undefined),
-      button("🧑‍🍳 Warren's cooking", 'dinner_claim:warren', s.date, d.chef === 'warren' ? 'primary' : undefined),
+      // Use Slack shortcodes (with spaces) so Block Kit plain_text buttons don't split ZWJ emojis on iOS.
+      button(":female-cook: :two_hearts: Daniela's cooking", 'dinner_claim:daniela', s.date, d.chef === 'daniela' ? 'primary' : undefined),
+      button(":male-cook: :skull_and_crossbones: Warren's cooking", 'dinner_claim:warren', s.date, d.chef === 'warren' ? 'primary' : undefined),
     ];
     if (s.backlog.length) {
       els.push({
