@@ -29,8 +29,8 @@ export const VOICE_TOOLS = [
     details: { type: 'string', minLength: 1, maxLength: 2000, description: 'The instructions the person wants passed on, including any observed behavior, steps or desired result they gave.' },
   }, ['recipient', 'kind', 'title', 'details']),
   fn('get_console_context', 'Read the current screen, running or paused timers, music, meal capture, and the recipe or cooking step on this console. Use before answering questions about what is on screen.'),
-  fn('show_console_view', 'Show Today (ambient), Dinner Hub, Family (bento), or the timeline. Optionally filter by a household member or school.', {
-    view: { type: 'string', enum: ['ambient', 'dinner', 'bento', 'timeline'] },
+  fn('show_console_view', 'Show Today (ambient), Dinner Hub, or the Schedule. Optionally filter by a household member or school.', {
+    view: { type: 'string', enum: ['ambient', 'dinner', 'schedule'] },
     member: { type: 'string', enum: ['all', 'school', 'daniela', 'warren', 'wesley', 'lachlan'] },
   }, ['view']),
   fn('show_recipe_view', 'Switch Dinner Hub between the step-by-step recipe and cooking tips for the current meal.', {

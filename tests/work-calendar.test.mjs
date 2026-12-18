@@ -23,7 +23,7 @@ test('phone and wall show work hours and keep the key out of the shortcut genera
   await page.evaluate(() => {
     Object.defineProperty(navigator, 'clipboard', { value: { writeText: async text => { window.saved = text; } } });
   });
-  await page.locator('.hearth-dock').getByRole('button', { name: /Chores & Schedule/ }).tap();
+  await page.locator('.hearth-dock').getByRole('button', { name: /Schedule/ }).tap();
   const trigger = page.getByRole('button', { name: 'Work calendar' });
   assert.equal(await trigger.count(), 0);
   await page.waitForFunction(() => typeof window.onFullyScreenOn === 'function');

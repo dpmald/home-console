@@ -2,7 +2,7 @@
 
 Unified **24" Cozyla wall console** + **Slack-first home organization** for **Daniela, Warren, and Wesley**.
 
-On iPhone, open the family kitchen in Safari and use **Share → Add to Home Screen**. Enable **Open as Web App** if offered. The phone uses the same site and household data as the wall display. Use **Today**, **Dinner**, and **Family** in the bottom bar. **More** opens the other kitchen controls.
+On iPhone, open the family kitchen in Safari and use **Share → Add to Home Screen**. Enable **Open as Web App** if offered. The phone uses the same site and household data as the wall display. Use **Today**, **Dinner**, and **Schedule** in the bottom bar. **More** opens the other kitchen controls.
 
 The [Beta kitchen](docs/BETA-DEVELOPMENT.md) runs the shared board and experimental grocery list against its own database. The family display links to Beta.
 
@@ -21,7 +21,7 @@ See the [shared backlog](docs/BACKLOG.md) for open tasks, and [testing and PR ch
 | **Pickup Nudge (#calendar)** | [`app/api/cron/pickup-nudge/route.ts`](app/api/cron/pickup-nudge/route.ts), [`lib/pickups.ts`](lib/pickups.ts) | Family pickups still open at 2 PM get claim buttons. At 4 PM the console checks again and sends one follow-up if needed. Optional n8n polling can check replies more often. |
 | **Warren's Recipe Agent Gate** | [`app/api/recipes/context/route.ts`](app/api/recipes/context/route.ts), [`app/api/recipes/propose-cart/route.ts`](app/api/recipes/propose-cart/route.ts), [`app/api/recipes/proposals/[id]/route.ts`](app/api/recipes/proposals/[id]/route.ts) | Reads `fridge_backlog`, prioritizes recipes that use existing perishables, scales recipe count down by uncooked meals, deduplicates ingredients, folds in household requests, and gates ordering behind a Slack **Approve / Hold** button. |
 | **Outlook + Google Calendar Sync** | [`app/api/logistics/sync/route.ts`](app/api/logistics/sync/route.ts) | Webhook for n8n/Make that merges Warren's Outlook + Daniela's Google Calendar, auto-classifies `pickup` / `appointment` / `late_office`, and preserves manual parent assignments. |
-| **24" Cozyla Touchscreen UI + Voice + NPR** | [`app/page.tsx`](app/page.tsx), [`components/KioskBoard.tsx`](components/KioskBoard.tsx), [`components/VoiceOrb.tsx`](components/VoiceOrb.tsx), [`app/api/voice/session/route.ts`](app/api/voice/session/route.ts), [`app/api/voice/tool/route.ts`](app/api/voice/tool/route.ts) | Landscape 1080p/QHD dark board with one-tap dinner claim, `"not tonight"` toggles, aging fridge backlog badges, pickup assignment buttons, Wesley's chore tiles, multi-timer chime, NPR live stream, and WebRTC OpenAI Realtime voice assistant. |
+| **24" Cozyla Touchscreen UI + Voice + NPR** | [`app/page.tsx`](app/page.tsx), [`components/KioskBoard.tsx`](components/KioskBoard.tsx), [`components/VoiceOrb.tsx`](components/VoiceOrb.tsx), [`app/api/voice/session/route.ts`](app/api/voice/session/route.ts), [`app/api/voice/tool/route.ts`](app/api/voice/tool/route.ts) | Landscape 1080p/QHD board with Ambient glance view, Dinner Hub (one-tap dinner claim, `"not tonight"` toggles, fridge backlog, pantry/groceries), unified Schedule view (pickup assignment buttons, work-calendar conflicts, Slack test), multi-timer chime, NPR live stream, and WebRTC OpenAI Realtime voice assistant. Chores UI is currently archived while keeping backend tables and Slack audit hooks intact. |
 
 ---
 
@@ -41,14 +41,14 @@ See the [shared backlog](docs/BACKLOG.md) for open tasks, and [testing and PR ch
 
 ### Household reminders
 
-To test Slack from an unlocked family display, open **Chores & Schedule** (**Family** on a phone), tap **Slack** beside the schedule, then **Send test notification**. This sends one real message to the morning briefing channel without sharing the schedule or changing family records. Check the sender and destination in Slack. Tap **Confirm test** there to verify that Home Console receives the signed response. The same message should change to **Test confirmed**. If delivery is uncertain, look in Slack before retrying.
+To test Slack from an unlocked family display, open **Schedule**, tap **Slack** beside the schedule, then **Send test notification**. This sends one real message to the morning briefing channel without sharing the schedule or changing family records. Check the sender and destination in Slack. Tap **Confirm test** there to verify that Home Console receives the signed response. The same message should change to **Test confirmed**. If delivery is uncertain, look in Slack before retrying.
 
 The two-day wall calendar stays visible. The morning briefing and voice overview use the current family day. Times below are Eastern. [Vercel Hobby](https://vercel.com/docs/cron-jobs/usage-and-pricing) runs jobs within the scheduled hour. [UTC slots](vercel.json) cover standard and daylight time. If you customize the local hours or timezone, adjust the UTC slots too.
 
 | Local window | What happens |
 |---|---|
 | Daily 9 AM | Today's logistics, conflicts, fridge backlog, chores and dinner choices appear together. Pickup buttons are for unfinished, unclaimed Family Calendar pickups. |
-| Daily 2 PM | Both parents get a dinner reminder if the cook is missing, even when a recipe is selected. In **Family**, use **can’t cook tonight** to step back without losing the dish. Takeout, leftovers and cooked meals need no cook. |
+| Daily 2 PM | Both parents get a dinner reminder if the cook is missing, even when a recipe is selected. In **Dinner Hub**, use **can’t cook tonight** to step back without losing the dish. Takeout, leftovers and cooked meals need no cook. |
 | Daily 2 PM and 4 PM | A separate pickup reminder covers remaining unclaimed family pickups. The later check can send one follow-up. If the first alert is late, it counts as the follow-up. Finished pickups are excluded. |
 | Friday 6 PM | Review the last seven days of recorded chores, including paid items. Reconcile in Greenlight, then confirm in Slack. A changed checklist needs fresh review. Home Console records the review without moving money or updating Greenlight. |
 
@@ -107,7 +107,7 @@ The wake detector runs locally while this board is visible. The first enable dow
 
 ### 4. n8n Calendar Bridge (Warren's Outlook + Daniela's Google Calendar)
 
-For work hours from Apple Calendar, use **Family → Work calendar** on the iPhone. [Set up Sync Work Hours](docs/IPHONE-WORK.md) to share only timed intervals with a dedicated key. Choose one source per work calendar to avoid duplicate events. The wall shows today and tomorrow, including clashes with assigned family pickups and appointments. The separate n8n integration below accepts event details.
+For work hours from Apple Calendar, use **Schedule → Work calendar** on the iPhone. [Set up Sync Work Hours](docs/IPHONE-WORK.md) to share only timed intervals with a dedicated key. Choose one source per work calendar to avoid duplicate events. The wall shows today and tomorrow, including clashes with assigned family pickups and appointments. The separate n8n integration below accepts event details.
 Create an n8n workflow running every 10 minutes:
 1. **Microsoft Outlook node** → get events for the next 7 days → map each to `{ external_event_id: "outlook:" + id, source_calendar: "warren_outlook", title: subject, start_time: start.dateTime, end_time: end.dateTime }`.
 2. **Google Calendar node** (work + personal) → get events for the next 7 days → map each to `{ external_event_id: "gcal:" + id, source_calendar: "daniela_google", title: summary, start_time: start.dateTime || start.date, end_time: end.dateTime || end.date }`.

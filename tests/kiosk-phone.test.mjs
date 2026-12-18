@@ -27,8 +27,8 @@ test('phone views scroll above a reachable dock and keep dinner actions on scree
 
     await dock.getByRole('button', { name: 'More', exact: true }).tap();
     assert.ok(await dock.getByRole('link', { name: /Beta/ }).isVisible());
-    await dock.getByRole('button', { name: 'Family', exact: true }).tap();
-    await page.getByRole('heading', { name: /Wesley.s Chores/ }).waitFor();
+    await dock.getByRole('button', { name: 'Schedule', exact: true }).tap();
+    await page.getByRole('heading', { name: /^Schedule •/ }).waitFor();
     assert.ok(await dock.getByRole('link', { name: /Beta/ }).isHidden());
 
     await dock.getByRole('button', { name: 'Dinner', exact: true }).tap();

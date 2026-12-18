@@ -143,7 +143,7 @@ export default function InteractiveGuidePage() {
                 ['“Play NPR” / “Stop NPR”', 'Starts or stops live NPR audio on the console'],
                 ['“Set a 12 minute pasta timer”', 'Starts a countdown that chimes and speaks when done'],
                 ['“How much time is left?”', 'Checks the timers running on this console'],
-                ['“Show me the school schedule”', 'Opens the family timeline with its school filter'],
+                ['“Show me the school schedule”', 'Opens the Schedule view with its school filter'],
                 ['“What’s the next recipe step?”', 'Moves the dinner guide forward and reads the instruction'],
                 ['“Warren is cooking the salmon tonight”', 'Claims dinner + links the salmon backlog item'],
                 ['“I can’t cook tonight”', 'Marks you as “Not tonight” in Slack and on the wall'],

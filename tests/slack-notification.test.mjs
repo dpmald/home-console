@@ -17,7 +17,7 @@ test('an unlocked kitchen sends a single test and a signed parent tap updates ju
   const trigger = page.getByRole('button', { name: 'Slack notifications' });
   const dialog = page.getByRole('dialog', { name: /Slack/i });
   const send = dialog.getByRole('button', { name: 'Send test notification' });
-  await page.locator('.hearth-dock').getByRole('button', { name: /Chores & Schedule/ }).tap();
+  await page.locator('.hearth-dock').getByRole('button', { name: /Schedule/ }).tap();
   assert.equal(await trigger.count(), 0, 'hide live integrations in the demo');
   await page.waitForFunction(() => typeof window.onFullyScreenOn === 'function');
   await page.evaluate(() => window.onFullyScreenOn());
