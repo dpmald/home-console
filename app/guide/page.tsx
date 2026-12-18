@@ -180,8 +180,8 @@ export default function InteractiveGuidePage() {
                   <div style={{ fontWeight: 700 }}>🍽️ Tonight&apos;s dinner</div>
                   <div style={{ marginTop: 4 }}>
                     {simChef === 'unclaimed' && 'Nobody has claimed dinner yet.'}
-                    {simChef === 'daniela' && `👩‍🍳 Daniela is cooking ${simRecipe ?? 'tonight'}.`}
-                    {simChef === 'warren' && `🧑‍🍳 Warren is cooking ${simRecipe ?? 'tonight'}.`}
+                    {simChef === 'daniela' && `👩‍🍳💕 Daniela is cooking ${simRecipe ?? 'tonight'}.`}
+                    {simChef === 'warren' && `👨‍🍳☠️ Warren is cooking ${simRecipe ?? 'tonight'}.`}
                     {simChef === 'takeout' && '🥡 Takeout / fend for yourselves tonight.'}
                   </div>
                   {simNotTonight.length > 0 && (
@@ -196,13 +196,13 @@ export default function InteractiveGuidePage() {
                     className={`btn sm ${simChef === 'daniela' ? 'active' : ''}`}
                     onClick={() => setSimChef('daniela')}
                   >
-                    🙋‍♀️ Daniela&apos;s cooking
+                    👩‍🍳💕 Daniela&apos;s cooking
                   </button>
                   <button
                     className={`btn sm ${simChef === 'warren' ? 'active' : ''}`}
                     onClick={() => setSimChef('warren')}
                   >
-                    🧑‍🍳 Warren&apos;s cooking
+                    👨‍🍳☠️ Warren&apos;s cooking
                   </button>
                   <button
                     className="btn sm"
