@@ -3,7 +3,9 @@ import test from 'node:test';
 import { hasVoiceRecipe, readViewRequest, recipeControl } from '../lib/voice/console-view';
 
 test('voice navigation keeps the current family filter or applies an explicit one', () => {
-  assert.deepEqual(readViewRequest({ view: 'timeline', member: 'school' }, 'all'), { view: 'timeline', member_filter: 'school' });
+  assert.deepEqual(readViewRequest({ view: 'schedule', member: 'school' }, 'all'), { view: 'schedule', member_filter: 'school' });
+  assert.deepEqual(readViewRequest({ view: 'timeline', member: 'school' }, 'all'), { view: 'schedule', member_filter: 'school' });
+  assert.deepEqual(readViewRequest({ view: 'bento' }, 'warren'), { view: 'schedule', member_filter: 'warren' });
   assert.deepEqual(readViewRequest({ view: 'dinner' }, 'warren'), { view: 'dinner', member_filter: 'warren' });
   assert.throws(() => readViewRequest({ view: 'url' }, 'all'));
   assert.throws(() => readViewRequest({ view: 'ambient', member: 'unknown' }, 'all'));

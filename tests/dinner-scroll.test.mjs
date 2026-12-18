@@ -60,7 +60,7 @@ test('the kitchen supports Dinner Hub touch navigation and opens shared grocery 
 
   await page.setViewportSize({ width: 1920, height: 1080 });
   await page.goto(origin);
-  await dock.getByRole('button', { name: /Chores & Schedule/ }).tap();
+  await dock.getByRole('button', { name: /Dinner Hub/ }).tap();
   const pantry = page.getByText(/^Kitchen-only pantry list/);
   const pantryItem = page.getByRole('textbox', { name: 'Kitchen pantry item' });
   assert.equal(await pantryItem.isVisible(), false);
@@ -75,7 +75,7 @@ test('the kitchen supports Dinner Hub touch navigation and opens shared grocery 
   // Disabling Beta still leaves the regular pantry form usable.
   process.env.HOME_CONSOLE_BETA_URL = 'off';
   await page.goto(origin);
-  await dock.getByRole('button', { name: /Chores & Schedule/ }).tap();
+  await dock.getByRole('button', { name: /Dinner Hub/ }).tap();
   assert.equal(await listLink.count(), 0);
   assert.equal(await pantryItem.isVisible(), true);
 });
@@ -124,13 +124,12 @@ test('a planned meal still needs a cook until a claim is saved', async (t) => {
   await guide.getByText(/Owner: Warren/).waitFor();
   assert.equal(await page.getByText(/Could not confirm the save/).count(), 0);
   assert.ok(await guide.getByRole('heading', { name: meal }).isVisible());
-  await page.locator('.hearth-dock').getByRole('button', { name: /Chores & Schedule/ }).tap();
-  await page.getByText('Warren has a meeting during school pickup.').waitFor();
   await page.getByRole('button', { name: 'Warren can’t cook tonight' }).tap();
   await page.getByRole('button', { name: 'Warren can cook again' }).waitFor();
-  await page.locator('.hearth-dock').getByRole('button', { name: /Dinner Hub/ }).tap();
   await guide.getByText('Needs a cook').waitFor();
   assert.ok(await guide.getByRole('heading', { name: meal }).isVisible());
+  await page.locator('.hearth-dock').getByRole('button', { name: /Schedule/ }).tap();
+  await page.getByText('Warren has a meeting during school pickup.').waitFor();
   assert.deepEqual(posts, [
     { type: 'claim_dinner', chef: 'daniela' },
     { type: 'claim_dinner', chef: 'warren' },

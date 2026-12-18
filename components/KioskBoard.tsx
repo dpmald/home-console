@@ -15,7 +15,6 @@ import {
 import { daysBetween, fmtDay, fmtEventTime, fmtShortDate, fmtTime, isAllDay, todayISO } from '@/lib/time';
 import {
   isFullyKiosk,
-  launchGreenlightOnCozyla,
   speakOnCozyla,
   useCozylaKiosk,
   wakeCozylaScreen,
@@ -814,18 +813,6 @@ export function KioskBoard({ initial, initialDemo = false, initialWeather, betaU
       ))}
     </div>
   );
-  const doneChores = state.chores.filter((c) => c.completed).length;
-  const chorePct = state.chores.length > 0 ? Math.round((doneChores / state.chores.length) * 100) : 0;
-  const allowanceChores = state.chores.filter((c) => (c.reward_cents ?? 0) === 0);
-  const allowanceDone = allowanceChores.filter((c) => c.completed).length;
-  const bonusEarnedCents = state.chores
-    .filter((c) => c.completed && (c.reward_cents ?? 0) > 0)
-    .reduce((sum, c) => sum + (c.reward_cents ?? 0), 0);
-  const bonusTotalCents = state.chores
-    .filter((c) => (c.reward_cents ?? 0) > 0)
-    .reduce((sum, c) => sum + (c.reward_cents ?? 0), 0);
-  const allowanceEarned = (bonusEarnedCents / 100).toFixed(2);
-  const allowanceTotal = (bonusTotalCents / 100).toFixed(2);
   const pendingOrders = state.orders.filter((o) => o.status === 'pending');
   const groceryListUrl = beta ? '/beta/groceries' : betaUrl && new URL('/beta/groceries', betaUrl).href;
   const groceryListLink = groceryListUrl && (
@@ -1144,9 +1131,14 @@ export function KioskBoard({ initial, initialDemo = false, initialWeather, betaU
                   </div>
 
                   {/* Conditional SCHEDULE & LOGISTICS Callout (Only shown when events exist) */}
-                  {state.events.length > 0 && (
+                  {state.events.length > 0 && (() => {
+                    const calloutEvent = nextUnassigned ?? state.events[0];
+                    const calloutTime = isAllDay(calloutEvent.start_time, calloutEvent.end_time)
+                      ? 'ALL DAY'
+                      : fmtEventTime(calloutEvent.start_time, state.date);
+                    return (
                     <div
-                      onClick={() => setMode('timeline')}
+                      onClick={() => setMode('schedule')}
                       className="ceramic-well"
                       style={{
                         marginTop: 24,
@@ -1201,9 +1193,7 @@ export function KioskBoard({ initial, initialDemo = false, initialWeather, betaU
                             )}
                           </div>
                           <div style={{ fontSize: '0.96rem', fontWeight: 700, marginTop: 3 }}>
-                            {nextUnassigned
-                              ? `${fmtEventTime(nextUnassigned.start_time, state.date)} • ${nextUnassigned.title}`
-                              : `${fmtEventTime(state.events[0].start_time, state.date)} • ${state.events[0].title}`}
+                            {`${calloutTime} • ${calloutEvent.title}`}
                           </div>
                         </div>
                       </div>
@@ -1224,18 +1214,19 @@ export function KioskBoard({ initial, initialDemo = false, initialWeather, betaU
                         </span>
                       </div>
                     </div>
-                  )}
+                    );
+                  })()}
                 </div>
               </div>
 
-              {/* Right Stack: Dinner Card + Conditional Bottom Container (Voice Timer OR Evening Routine & Restock) */}
+              {/* Right Stack: Dinner Card + Conditional Bottom Container (Voice Timer OR Pantry Restock) */}
               <div style={{ display: 'flex', flexDirection: 'column', gap: 20, minHeight: 0 }}>
                 {/* Card 1: Undecided ("Tonight's Dinner Decision") vs Claimed ("[MENU // TONIGHT]") */}
                 <div
                   className="ceramic-card"
                   style={{
                     padding: 'var(--board-card-padding, 24px 28px)',
-                    flex: activeTimer || state.groceries.length > 0 || state.events.length > 0 ? '0 0 auto' : 1,
+                    flex: activeTimer || state.groceries.length > 0 ? '0 0 auto' : 1,
                     display: 'flex',
                     flexDirection: 'column',
                     justifyContent: 'space-between',
@@ -1814,8 +1805,8 @@ export function KioskBoard({ initial, initialDemo = false, initialWeather, betaU
                   </div>
                 )}
 
-                {/* Card 2B: Conditional [ EVENING ROUTINE & RESTOCK ] Card (Only shown when no active timer AND groceries/events exist) */}
-                {!activeTimer && (state.groceries.length > 0 || state.events.length > 0) && (
+                {/* Card 2B: Conditional [ PANTRY RESTOCK ] Card (Only shown when no active timer AND pantry items exist) */}
+                {!activeTimer && state.groceries.length > 0 && (
                   <div
                     className="ceramic-card"
                     style={{
@@ -1832,121 +1823,47 @@ export function KioskBoard({ initial, initialDemo = false, initialWeather, betaU
                             width: 8,
                             height: 8,
                             borderRadius: '50%',
-                            background: 'var(--cobalt)',
+                            background: 'var(--terracotta)',
                           }}
                         />
                         <span
                           className="font-mono"
-                          style={{ fontSize: '0.76rem', fontWeight: 700, color: 'var(--cobalt)', letterSpacing: '0.05em' }}
+                          style={{ fontSize: '0.76rem', fontWeight: 700, color: 'var(--terracotta)', letterSpacing: '0.05em' }}
                         >
-                          EVENING ROUTINE &amp; RESTOCK
+                          PANTRY RESTOCK
                         </span>
                       </div>
-
-                      <span
-                        className="font-mono"
-                        style={{
-                          fontSize: '0.7rem',
-                          fontWeight: 600,
-                          color: 'var(--muted)',
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: 4,
-                        }}
-                      >
-                        <span className="material-symbols-outlined" style={{ fontSize: 14, color: 'var(--emerald)' }}>
-                          check_circle
-                        </span>
-                        {doneChores}/{state.chores.length} Done
+                      <span className="material-symbols-outlined" style={{ fontSize: 16, color: 'var(--terracotta)' }}>
+                        shopping_cart
                       </span>
                     </div>
 
                     <div
+                      className="ceramic-well"
                       style={{
-                        display: 'grid',
-                        gridTemplateColumns:
-                          state.groceries.length > 0 && state.events.length > 0 ? 'var(--board-columns, 1fr 1fr)' : '1fr',
-                        gap: 12,
+                        padding: '14px 16px',
+                        borderRadius: 16,
+                        display: 'flex',
+                        flexDirection: 'column',
+                        justifyContent: 'space-between',
+                        gap: 10,
                       }}
                     >
-                      {state.groceries.length > 0 && (
-                        <div
-                          className="ceramic-well"
-                          style={{
-                            padding: '14px 16px',
-                            borderRadius: 16,
-                            display: 'flex',
-                            flexDirection: 'column',
-                            justifyContent: 'space-between',
-                            gap: 10,
-                          }}
-                        >
-                          <div>
-                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                              <span className="font-mono" style={{ fontSize: '0.64rem', fontWeight: 700, color: 'var(--muted)' }}>
-                                RESTOCK STAGING
-                              </span>
-                              <span className="material-symbols-outlined" style={{ fontSize: 15, color: 'var(--terracotta)' }}>
-                                shopping_cart
-                              </span>
-                            </div>
-                            <div style={{ fontSize: '1.12rem', fontWeight: 800, marginTop: 4 }}>
-                              {state.groceries.length} {state.groceries.length === 1 ? 'item' : 'items'} low
-                            </div>
-                            <div style={{ fontSize: '0.74rem', color: 'var(--text-secondary)', marginTop: 2 }}>
-                              {state.groceries.map((g) => g.name).join(' & ')}
-                            </div>
-                          </div>
-                          <button
-                            className="hw-btn"
-                            style={{ width: '100%', padding: '6px 10px', fontSize: '0.72rem' }}
-                            onClick={() => groceryListUrl ? window.location.assign(groceryListUrl) : setMode('bento')}
-                          >
-                            {groceryListUrl ? 'Shared grocery list' : 'Kitchen pantry'}
-                          </button>
+                      <div>
+                        <div style={{ fontSize: '1.12rem', fontWeight: 800 }}>
+                          {state.groceries.length} {state.groceries.length === 1 ? 'item' : 'items'} low
                         </div>
-                      )}
-
-                      {state.events.length > 0 && (
-                        <div
-                          className="ceramic-well"
-                          style={{
-                            padding: '14px 16px',
-                            borderRadius: 16,
-                            display: 'flex',
-                            flexDirection: 'column',
-                            justifyContent: 'space-between',
-                            gap: 10,
-                          }}
-                        >
-                          <div>
-                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                              <span className="font-mono" style={{ fontSize: '0.64rem', fontWeight: 700, color: 'var(--muted)' }}>
-                                NIGHT PREP
-                              </span>
-                              <span className="material-symbols-outlined" style={{ fontSize: 15, color: 'var(--cobalt)' }}>
-                                dark_mode
-                              </span>
-                            </div>
-                            <div style={{ fontSize: '1.12rem', fontWeight: 800, marginTop: 4 }}>
-                              Wind-down 8:30
-                            </div>
-                            <div style={{ fontSize: '0.74rem', color: 'var(--text-secondary)', marginTop: 2 }}>
-                              {state.events[0].title}
-                            </div>
-                          </div>
-                          <button
-                            className="hw-btn"
-                            style={{ width: '100%', padding: '6px 10px', fontSize: '0.72rem' }}
-                            onClick={() => setMode('timeline')}
-                          >
-                            <span className="material-symbols-outlined" style={{ fontSize: 14, color: 'var(--cobalt)' }}>
-                              check_circle
-                            </span>
-                            <span>Logistics Preview</span>
-                          </button>
+                        <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', marginTop: 2 }}>
+                          {state.groceries.map((g) => g.name).join(' & ')}
                         </div>
-                      )}
+                      </div>
+                      <button
+                        className="hw-btn"
+                        style={{ width: '100%', padding: '8px 12px', fontSize: '0.76rem' }}
+                        onClick={() => groceryListUrl ? window.location.assign(groceryListUrl) : setMode('dinner')}
+                      >
+                        {groceryListUrl ? 'Shared grocery list' : 'Kitchen pantry'}
+                      </button>
                     </div>
                   </div>
                 )}
@@ -4017,11 +3934,11 @@ export function KioskBoard({ initial, initialDemo = false, initialWeather, betaU
               {groceryListLink}
               <button
                 type="button"
-                onClick={() => { setMemberFilter('all'); setMode('bento'); }}
+                onClick={() => { setMemberFilter('all'); setMode('schedule'); }}
                 className="ceramic-card"
                 style={{
                   borderRadius: 16, padding: 16, display: 'flex', flexDirection: 'column',
-                  justifyContent: 'space-between', gap: 8, flex: 1, border: '1px solid var(--warm-border-soft)',
+                  justifyContent: 'space-between', gap: 8, flex: '1 0 auto', minHeight: 144, border: '1px solid var(--warm-border-soft)',
                   background: 'var(--warm-bento-bg)', textAlign: 'left', cursor: 'pointer', overflowWrap: 'anywhere',
                 }}
               >
@@ -4034,124 +3951,66 @@ export function KioskBoard({ initial, initialDemo = false, initialWeather, betaU
                 </span>
               </button>
 
-              {/* Bento Card 2: TAKEOUT */}
-              <button
-                type="button"
-                onClick={() => showToast('Opening Takeout & Backups drawer')}
-                className="ceramic-card"
-                style={{
-                  borderRadius: 16,
-                  padding: 16,
-                  display: 'flex',
-                  flexDirection: 'column',
-                  justifyContent: 'space-between',
-                  flex: 1,
-                  border: '1px solid var(--cobalt-border)',
-                  background: 'var(--cobalt-bento-bg)',
-                  textAlign: 'left',
-                  cursor: 'pointer',
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <div
-                      style={{
-                        width: 32,
-                        height: 32,
-                        borderRadius: 8,
-                        background: 'var(--cobalt-surface)',
-                        border: '1px solid var(--cobalt-border)',
-                        color: 'var(--cobalt)',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        flexShrink: 0,
-                      }}
-                    >
-                      <span className="material-symbols-outlined" style={{ fontSize: 18 }}>
-                        takeout_dining
-                      </span>
-                    </div>
-                    <span
-                      className="font-mono"
-                      style={{
-                        fontSize: 14,
-                        fontWeight: 800,
-                        color: 'var(--cobalt)',
-                        letterSpacing: '0.06em',
-                        textTransform: 'uppercase',
-                      }}
-                    >
-                      Takeout
-                    </span>
-                  </div>
-                  <span className="material-symbols-outlined" style={{ fontSize: 16, color: 'var(--cobalt)' }}>
-                    arrow_forward
-                  </span>
-                </div>
-
-                <div style={{ padding: '8px 0', minWidth: 0 }}>
-                  <div
-                    style={{
-                      fontSize: '1.25rem',
-                      fontWeight: 800,
-                      color: 'var(--text)',
-                      letterSpacing: '-0.02em',
-                      lineHeight: 1.2,
-                      whiteSpace: 'nowrap',
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                    }}
-                  >
-                    3 Go-To Spots
-                  </div>
-                  <div
-                    className="font-mono"
-                    style={{
-                      fontSize: 12,
-                      color: 'var(--text-secondary)',
-                      paddingTop: 4,
-                      fontWeight: 500,
-                      whiteSpace: 'nowrap',
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                    }}
-                  >
-                    18–30m avg delivery
-                  </div>
-                </div>
-
+              {/* Dinner Availability (moved from archived bento overview so it lives in Dinner Hub) */}
+              {d.status !== 'cooked' && (
                 <div
-                  className="font-mono"
+                  className="ceramic-card"
                   style={{
+                    borderRadius: 16,
+                    padding: 16,
                     display: 'flex',
-                    alignItems: 'center',
+                    flexDirection: 'column',
                     justifyContent: 'space-between',
-                    paddingTop: 8,
-                    borderTop: '1px solid var(--cobalt-border)',
-                    width: '100%',
-                    fontSize: 10,
+                    gap: 10,
+                    flex: '1 0 auto',
+                    minHeight: 168,
+                    border: '1px solid var(--cobalt-border)',
+                    background: 'var(--cobalt-bento-bg)',
                   }}
                 >
-                  <span
-                    style={{
-                      fontWeight: 700,
-                      color: 'var(--cobalt)',
-                      background: 'var(--cobalt-surface)',
-                      padding: '2px 8px',
-                      borderRadius: 999,
-                    }}
-                  >
-                    FAVORITES READY
-                  </span>
-                  <span style={{ color: 'var(--muted)', fontWeight: 600 }}>~18–30m</span>
+                  <div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <span className="material-symbols-outlined" style={{ fontSize: 18, color: 'var(--cobalt)' }}>
+                        event_busy
+                      </span>
+                      <span
+                        className="font-mono"
+                        style={{
+                          fontSize: 13,
+                          fontWeight: 800,
+                          color: 'var(--cobalt)',
+                          letterSpacing: '0.06em',
+                          textTransform: 'uppercase',
+                        }}
+                      >
+                        Availability
+                      </span>
+                    </div>
+                    <p style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', marginTop: 6, lineHeight: 1.35 }}>
+                      Step back without losing tonight&apos;s dish.
+                    </p>
+                  </div>
+                  <div role="group" aria-label="Dinner availability" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    {PARENTS.map(parent => {
+                      const out = d.unavailable.includes(parent);
+                      return (
+                        <button
+                          key={parent}
+                          type="button"
+                          className="hw-btn"
+                          style={{ width: '100%', minHeight: 48, fontSize: '0.82rem', justifyContent: 'center' }}
+                          onClick={() => act({ type: 'not_tonight', parent, unavailable: !out })}
+                        >
+                          {out ? NAMES[parent] + ' can cook again' : NAMES[parent] + ' can’t cook tonight'}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
-              </button>
+              )}
 
-              {/* Bento Card 3: MEAL PLAN */}
-              <button
-                type="button"
-                onClick={() => setMode('bento')}
+              {/* Tonight's Plan, Fridge Backlog & Pending Saturday Cart */}
+              <div
                 className="ceramic-card"
                 style={{
                   borderRadius: 16,
@@ -4159,411 +4018,89 @@ export function KioskBoard({ initial, initialDemo = false, initialWeather, betaU
                   display: 'flex',
                   flexDirection: 'column',
                   justifyContent: 'space-between',
-                  flex: 1,
+                  gap: 10,
+                  flex: '1 0 auto',
+                  minHeight: 156,
                   border: '1px solid var(--emerald-border)',
                   background: 'var(--emerald-bento-bg)',
-                  textAlign: 'left',
-                  cursor: 'pointer',
                 }}
               >
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <div
-                      style={{
-                        width: 32,
-                        height: 32,
-                        borderRadius: 8,
-                        background: 'var(--emerald-surface)',
-                        border: '1px solid var(--emerald-border)',
-                        color: 'var(--emerald)',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        flexShrink: 0,
-                      }}
-                    >
-                      <span className="material-symbols-outlined" style={{ fontSize: 18 }}>
-                        edit_calendar
-                      </span>
-                    </div>
+                    <span className="material-symbols-outlined" style={{ fontSize: 18, color: 'var(--emerald)' }}>
+                      kitchen
+                    </span>
                     <span
                       className="font-mono"
                       style={{
-                        fontSize: 14,
+                        fontSize: 13,
                         fontWeight: 800,
                         color: 'var(--emerald)',
                         letterSpacing: '0.06em',
                         textTransform: 'uppercase',
                       }}
                     >
-                      Meal Plan
+                      Fridge &amp; Plan
                     </span>
                   </div>
-                  <span className="material-symbols-outlined" style={{ fontSize: 16, color: 'var(--emerald)' }}>
-                    arrow_forward
-                  </span>
+                  {d.status === 'planned' && (
+                    <button
+                      type="button"
+                      className="hw-btn emerald"
+                      style={{ padding: '4px 10px', fontSize: '0.72rem' }}
+                      onClick={() => act({ type: 'dinner_cooked' })}
+                    >
+                      ✓ Cooked
+                    </button>
+                  )}
                 </div>
 
-                <div style={{ padding: '8px 0', minWidth: 0 }}>
+                <div style={{ minWidth: 0 }}>
                   <strong style={{ color: needsCook ? 'var(--clay)' : 'var(--emerald)' }}>
                     {dinnerLabel}
                   </strong>
-                  <div style={{ paddingTop: 6, overflowWrap: 'anywhere' }}>{d.recipe_name || 'No dish selected'}</div>
+                  <div style={{ paddingTop: 4, overflowWrap: 'anywhere', fontSize: '0.9rem' }}>
+                    {d.recipe_name || 'No dish selected'}
+                  </div>
                 </div>
-                <span className="font-mono" style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-                  Tonight • Manage in Family
-                </span>
-              </button>
-            </aside>
-          </div>
-        )}
 
-        {/* ════════════════════════════════════════════════════════════════════
-            VIEW 3: BENTO OVERVIEW & EXPANDED TIMELINE (Stitch Screens 3 & 4)
-            ════════════════════════════════════════════════════════════════════ */}
-        {(mode === 'bento' || mode === 'timeline') && (
-          <div
-            style={{
-              flex: 1,
-              minHeight: 0,
-              display: 'grid',
-              gridTemplateColumns: mode === 'timeline' ? 'var(--board-columns, 78fr 22fr)' : 'var(--board-columns, 7fr 5fr)',
-              gap: 18,
-              overflow: 'hidden',
-              transition: 'grid-template-columns 0.3s ease',
-            }}
-          >
-            {/* LEFT COLUMN: Schedule/Logistics + Tonight's Hearth Dinner + Fridge Backlog */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 14, minHeight: 0, overflow: 'hidden' }}>
-              {/* Card 1: Master Family Timeline / Today's Logistics */}
-              <section
-                className="ceramic-card"
-                style={{
-                  padding: 'var(--board-card-padding, 18px 22px)',
-                  flex: 1,
-                  minHeight: 0,
-                  display: 'flex',
-                  flexDirection: 'column',
-                  justifyContent: 'space-between',
-                  overflow: 'hidden',
-                }}
-              >
-                <div
-                  className="phone-wrap"
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    paddingBottom: 11,
-                    borderBottom: '1px solid var(--border-subtle)',
-                    flexShrink: 0,
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
-                    <h2 style={{ fontSize: '1.15rem', fontWeight: 800, letterSpacing: '-0.02em', color: 'var(--text)' }}>
-                      Schedule • {fmtDay(eventDate)}
-                    </h2>
-                    <span
-                      className="font-mono"
-                      style={{
-                        fontSize: '0.74rem',
-                        fontWeight: 700,
-                        padding: '3px 10px',
-                        borderRadius: 999,
-                        background: scheduleWarning ? 'var(--warn-surface)' : 'var(--emerald-surface)',
-                        border: `1px solid ${scheduleWarning ? 'var(--warn-border)' : 'var(--emerald-border)'}`,
-                        color: scheduleWarning ? 'var(--warn-text)' : 'var(--emerald)',
-                      }}
-                    >
-                      ● {scheduleIssues.length ? `${scheduleIssues.length} to review` : state.workSync?.stale ? 'Check work hours' : 'On Track'}
+                {state.backlog.length > 0 && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6, paddingTop: 8, borderTop: '1px solid var(--emerald-border)' }}>
+                    <span className="font-mono" style={{ fontSize: 11, fontWeight: 700, color: 'var(--muted)' }}>
+                      FRIDGE BACKLOG ({state.backlog.length})
                     </span>
-                    {!beta && boardSource === 'saved' && <SlackNotificationTest />}
-                    {!beta && boardSource === 'saved' && state.workSync && <WorkCalendar status={state.workSync} />}
-                  </div>
-
-                  {/* Member & School Logistics Filter Pills (All / School / Daniela / Warren / Wesley / Lachlan) */}
-                  <div
-                    className="ceramic-well font-mono"
-                    style={{ display: 'flex', gap: 4, padding: 4, borderRadius: 12, fontSize: '0.86rem', flexWrap: 'wrap' }}
-                  >
-                    {(
-                      [
-                        ['all', 'All'],
-                        ['school', '🎒 School'],
-                        ['daniela', 'Daniela'],
-                        ['warren', 'Warren'],
-                        ['wesley', 'Wesley'],
-                        ['lachlan', 'Lachlan'],
-                      ] as [MemberFilter, string][]
-                    ).map(([f, label]) => (
-                      <button
-                        key={f}
-                        onClick={() => setMemberFilter(f)}
-                        style={{
-                          padding: '8px 14px',
-                          borderRadius: 10,
-                          border: 'none',
-                          cursor: 'pointer',
-                          background: memberFilter === f ? 'var(--surface)' : 'transparent',
-                          color: memberFilter === f ? 'var(--text)' : 'var(--muted)',
-                          fontWeight: memberFilter === f ? 700 : 500,
-                        }}
-                      >
-                        {label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Event Rows */}
-                <div
-                  style={{
-                    flex: 1,
-                    minHeight: 0,
-                    overflowY: 'auto',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 10,
-                    padding: '12px 0 4px',
-                  }}
-                >
-                  {filteredEvents.length === 0 && (
-                    <div
-                      className="ceramic-well"
-                      style={{
-                        padding: '18px 20px',
-                        color: 'var(--muted)',
-                        fontSize: '0.96rem',
-                        textAlign: 'center',
-                        margin: 'auto 0',
-                      }}
-                    >
-                      No calendar events match this filter.
-                    </div>
-                  )}
-                  {filteredEvents.map((ev) => {
-                    const claimable = isClaimableLogistics(ev) && Date.parse(ev.end_time) > now.getTime();
-                    const clash = scheduleIssues.find(c => c.eventId === ev.id && c.kind === 'clash');
-                    const needsOwner = claimable && ev.assigned_parent === 'unassigned';
-                    const isLate = ev.logistics_type === 'late_office';
-                    const timeStr = isAllDay(ev.start_time, ev.end_time) ? 'ALL DAY' : fmtEventTime(ev.start_time, eventDate);
-                    return (
-                      <div
-                        className="phone-wrap"
-                        key={ev.id}
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'space-between',
-                          gap: 16,
-                          padding: '13px 16px',
-                          borderRadius: 16,
-                          background: needsOwner ? 'var(--warm-surface)' : isLate ? 'var(--danger-surface)' : 'var(--surface-tint)',
-                          border: `1.5px solid ${needsOwner ? 'var(--warm-border)' : isLate ? 'var(--terracotta)' : 'var(--border)'}`,
-                        }}
-                      >
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 14, minWidth: 0 }}>
-                          <div style={{ width: 112, flexShrink: 0 }}>
-                            <div
-                              className="font-mono"
-                              style={{
-                                fontSize: '0.98rem',
-                                fontWeight: 800,
-                                color: needsOwner ? 'var(--warn-text)' : isLate ? 'var(--clay)' : 'var(--text)',
-                              }}
-                            >
-                              {timeStr}
-                            </div>
-                          </div>
-
-                          <div
-                            style={{
-                              width: 3,
-                              height: 30,
-                              borderRadius: 99,
-                              background: needsOwner ? 'var(--amber)' : isLate ? 'var(--terracotta)' : 'var(--sage)',
-                              flexShrink: 0,
-                            }}
-                          />
-
-                          <div style={{ minWidth: 0 }}>
-                            <div style={{ fontSize: '1.08rem', fontWeight: 700, lineHeight: 1.25 }}>{ev.title}</div>
-                            <div style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', marginTop: 2 }}>
-                              {isPhoneBlock(ev) ? `Until ${fmtEventTime(ev.end_time, todayISO(new Date(ev.start_time)))} • iPhone` : SOURCE_LABEL[ev.source_calendar]}{needsOwner && ' • Needs an owner'}
-                            </div>
-                            {clash && (
-                              <div style={{ fontSize: '0.9rem', color: 'var(--warn-text)', marginTop: 4 }}>
-                                {clash.message}
-                              </div>
-                            )}
-                          </div>
-                        </div>
-
-                        {/* Claim / Assign Pickup Buttons — reserved ONLY for Family Calendar items (like school dropoffs/pickups) */}
-                        {claimable && (
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
-                            {PARENTS.map((p) => (
-                              <button
-                                key={p}
-                                className={`hw-btn ${ev.assigned_parent === p ? 'terracotta' : ''}`}
-                                style={{ padding: '9px 15px', fontSize: '0.85rem' }}
-                                onClick={async () => {
-                                  const parent = ev.assigned_parent === p ? 'unassigned' : p;
-                                  if (!await act({ type: 'assign_logistics', id: ev.id, parent })) return;
-                                  showToast(parent === 'unassigned' ? `Unclaimed ${ev.title}` : `${NAMES[parent]} claimed ${ev.title}`);
-                                }}
-                              >
-                                {ev.assigned_parent === p ? `✓ ${NAMES[p]}` : NAMES[p]}
-                              </button>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              </section>
-
-              {/* Card 2: Tonight's Hearth Dinner + Fridge Backlog Bar (In Bento Mode) */}
-              {mode === 'bento' && (
-                <section
-                  className="ceramic-card"
-                  style={{
-                    padding: '16px 20px',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 11,
-                    flexShrink: 0,
-                  }}
-                >
-                  <div className="phone-wrap" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                      <div
-                        style={{
-                          width: 40,
-                          height: 40,
-                          borderRadius: 12,
-                          background: 'var(--warm-surface)',
-                          border: '1px solid var(--warm-border-soft)',
-                          color: 'var(--terracotta)',
-                          display: 'grid',
-                          placeItems: 'center',
-                        }}
-                      >
-                        <span className="material-symbols-outlined">soup_kitchen</span>
-                      </div>
-                      <div>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                          <span
-                            className="font-mono"
-                            style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--clay)', letterSpacing: '0.06em' }}
-                          >
-                            TONIGHT&apos;S DINNER
-                          </span>
-                          <span
-                            className="font-mono"
-                            style={{
-                              fontSize: '0.66rem',
-                              fontWeight: 700,
-                              padding: '2px 8px',
-                              borderRadius: 999,
-                              background: needsCook ? 'var(--warn-surface)' : 'var(--emerald-surface)',
-                              color: needsCook ? 'var(--warn-text)' : 'var(--emerald)',
-                            }}
-                          >
-                            {isParent(d.chef) && d.status !== 'cooked' ? NAMES[d.chef].toUpperCase() + ' COOKING' : dinnerLabel}
-                          </span>
-                        </div>
-                        <div style={{ fontSize: '1rem', fontWeight: 800, marginTop: 2 }}>
-                          {d.recipe_name || (d.status === 'unclaimed' ? 'Who is cooking tonight?' : `${isParent(d.chef) ? NAMES[d.chef] : 'Dinner'} tonight`)}
-                        </div>
-                      </div>
-                    </div>
-
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                      <button
-                        className={`hw-btn ${d.chef === 'daniela' ? 'terracotta' : ''}`}
-                        onClick={() => act({ type: 'claim_dinner', chef: 'daniela' })}
-                      >
-                        Daniela
-                      </button>
-                      <button
-                        className={`hw-btn ${d.chef === 'warren' ? 'terracotta' : ''}`}
-                        onClick={() => act({ type: 'claim_dinner', chef: 'warren' })}
-                      >
-                        Warren
-                      </button>
-                      <button
-                        className={`hw-btn ${d.chef === 'takeout' ? 'terracotta' : ''}`}
-                        onClick={() => act({ type: 'claim_dinner', chef: 'takeout' })}
-                      >
-                        Takeout
-                      </button>
-                      {d.status === 'planned' && (
-                        <button className="hw-btn emerald" onClick={() => act({ type: 'dinner_cooked' })}>
-                          ✓ Cooked
-                        </button>
-                      )}
-                    </div>
-                  </div>
-
-                  {d.status !== 'cooked' && (
-                    <div role="group" aria-label="Dinner availability" style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                      {PARENTS.map(parent => {
-                        const out = d.unavailable.includes(parent);
-                        return (
-                          <button key={parent} className="hw-btn" style={{ minHeight: 48 }}
-                            onClick={() => act({ type: 'not_tonight', parent, unavailable: !out })}>
-                            {out ? NAMES[parent] + ' can cook again' : NAMES[parent] + ' can’t cook tonight'}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-
-                  {/* Fridge Backlog Pills + Saturday Order Gate */}
-                  <div
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      gap: 10,
-                      paddingTop: 9,
-                      borderTop: '1px solid var(--border-subtle)',
-                      flexWrap: 'wrap',
-                    }}
-                  >
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                      <span className="font-mono" style={{ fontSize: '0.68rem', fontWeight: 700, color: 'var(--muted)' }}>
-                        FRIDGE BACKLOG ({state.backlog.length}):
-                      </span>
-                      {state.backlog.map((b) => {
-                        const age = daysBetween(b.delivery_date, state.date);
-                        return (
-                          <div
-                            key={b.id}
-                            className="ceramic-well"
-                            style={{
-                              padding: '4px 10px',
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              gap: 8,
-                              fontSize: '0.76rem',
-                            }}
-                          >
-                            <span style={{ fontWeight: 700 }}>{b.recipe_or_item_name}</span>
-                            <span className="font-mono" style={{ fontSize: '0.66rem', color: 'var(--muted)' }}>
+                    {state.backlog.map((b) => {
+                      const age = daysBetween(b.delivery_date, state.date);
+                      return (
+                        <div
+                          key={b.id}
+                          className="ceramic-well"
+                          style={{
+                            padding: '6px 8px',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: 6,
+                            fontSize: '0.76rem',
+                          }}
+                        >
+                          <span style={{ fontWeight: 700, minWidth: 0, overflowWrap: 'anywhere' }}>
+                            {b.recipe_or_item_name}{' '}
+                            <span className="font-mono" style={{ fontSize: '0.68rem', color: 'var(--muted)' }}>
                               {age <= 0 ? 'today' : `${age}d`}
                             </span>
+                          </span>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
                             <button
+                              type="button"
                               onClick={() => act({ type: 'cook_from_backlog', backlogId: b.id })}
                               style={{
                                 border: 'none',
                                 background: 'var(--terracotta)',
                                 color: '#fff',
                                 borderRadius: 6,
-                                padding: '2px 7px',
-                                fontSize: '0.64rem',
+                                padding: '3px 7px',
+                                fontSize: '0.68rem',
                                 fontWeight: 700,
                                 cursor: 'pointer',
                               }}
@@ -4571,12 +4108,13 @@ export function KioskBoard({ initial, initialDemo = false, initialWeather, betaU
                               Cook
                             </button>
                             <button
+                              type="button"
                               onClick={() => act({ type: 'backlog_status', id: b.id, status: 'cooked' })}
                               style={{
                                 border: 'none',
                                 background: 'transparent',
                                 color: 'var(--emerald)',
-                                fontSize: '0.72rem',
+                                fontSize: '0.8rem',
                                 fontWeight: 800,
                                 cursor: 'pointer',
                               }}
@@ -4585,397 +4123,291 @@ export function KioskBoard({ initial, initialDemo = false, initialWeather, betaU
                               ✓
                             </button>
                           </div>
-                        );
-                      })}
-                    </div>
-
-                    {pendingOrders[0] && (
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                        <span className="font-mono" style={{ fontSize: '0.68rem', fontWeight: 700, color: 'var(--clay)' }}>
-                          SAT CART ({pendingOrders[0].kept_recipes.length} meals):
-                        </span>
-                        <button
-                          className="hw-btn emerald"
-                          style={{ padding: '4px 10px', fontSize: '0.68rem' }}
-                          onClick={() => decideOrder(pendingOrders[0].id, true)}
-                        >
-                          👍 Approve
-                        </button>
-                        <button
-                          className="hw-btn"
-                          style={{ padding: '4px 10px', fontSize: '0.68rem' }}
-                          onClick={() => decideOrder(pendingOrders[0].id, false)}
-                        >
-                          ✋ Hold
-                        </button>
-                      </div>
-                    )}
+                        </div>
+                      );
+                    })}
                   </div>
-                </section>
+                )}
+
+                {pendingOrders[0] && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6, paddingTop: 8, borderTop: '1px solid var(--emerald-border)' }}>
+                    <span className="font-mono" style={{ fontSize: 11, fontWeight: 700, color: 'var(--clay)' }}>
+                      SAT CART ({pendingOrders[0].kept_recipes.length} meals)
+                    </span>
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      <button
+                        type="button"
+                        className="hw-btn emerald"
+                        style={{ flex: 1, padding: '6px 8px', fontSize: '0.74rem' }}
+                        onClick={() => decideOrder(pendingOrders[0].id, true)}
+                      >
+                        Approve
+                      </button>
+                      <button
+                        type="button"
+                        className="hw-btn"
+                        style={{ flex: 1, padding: '6px 8px', fontSize: '0.74rem' }}
+                        onClick={() => decideOrder(pendingOrders[0].id, false)}
+                      >
+                        Hold
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {!beta && (
+                <details
+                  open={!groceryListUrl}
+                  className="ceramic-card"
+                  style={{ borderRadius: 16, padding: '12px 14px', flexShrink: 0 }}
+                >
+                  <summary className="font-mono" style={{ fontSize: 12, fontWeight: 700, cursor: 'pointer' }}>
+                    Kitchen-only pantry list ({state.groceries.length})
+                  </summary>
+                  {state.groceries.length > 0 && (
+                    <p style={{ maxHeight: 62, overflowY: 'auto', margin: '8px 0', fontSize: '0.84rem' }}>
+                      {state.groceries.map((g) => g.name).join(', ')}
+                    </p>
+                  )}
+                  {allowPantryEntry && (
+                    <form
+                      style={{ display: 'flex', gap: 6, marginTop: 8 }}
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        if (!newGrocery.trim()) return;
+                        act({ type: 'add_grocery', name: newGrocery });
+                        setNewGrocery('');
+                      }}
+                    >
+                      <input
+                        aria-label="Kitchen pantry item"
+                        className="ceramic-well"
+                        style={{ flex: 1, minWidth: 0, padding: '9px 10px', fontSize: '0.84rem' }}
+                        placeholder="Add a pantry item…"
+                        value={newGrocery}
+                        onChange={(e) => setNewGrocery(e.target.value)}
+                      />
+                      <button className="hw-btn" type="submit" style={{ padding: '9px 12px', fontSize: '0.8rem' }}>
+                        + ADD
+                      </button>
+                    </form>
+                  )}
+                </details>
               )}
+            </aside>
+          </div>
+        )}
+
+        {/* ════════════════════════════════════════════════════════════════════
+            VIEW 3: FAMILY SCHEDULE (Unified single view; chores archived)
+            ════════════════════════════════════════════════════════════════════ */}
+        {mode === 'schedule' && (
+          <section
+            aria-label="Family schedule"
+            className="ceramic-card"
+            style={{
+              padding: 'var(--board-card-padding, 20px 26px)',
+              flex: 1,
+              minHeight: 0,
+              display: 'flex',
+              flexDirection: 'column',
+              overflow: 'hidden',
+            }}
+          >
+            <div
+              className="phone-wrap"
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 12,
+                paddingBottom: 14,
+                borderBottom: '1px solid var(--border-subtle)',
+                flexShrink: 0,
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+                <h2 style={{ fontSize: '1.25rem', fontWeight: 800, letterSpacing: '-0.02em', color: 'var(--text)' }}>
+                  Schedule • {fmtDay(eventDate)}
+                </h2>
+                <span
+                  className="font-mono"
+                  style={{
+                    fontSize: '0.76rem',
+                    fontWeight: 700,
+                    padding: '4px 11px',
+                    borderRadius: 999,
+                    background: scheduleWarning ? 'var(--warn-surface)' : 'var(--emerald-surface)',
+                    border: `1px solid ${scheduleWarning ? 'var(--warn-border)' : 'var(--emerald-border)'}`,
+                    color: scheduleWarning ? 'var(--warn-text)' : 'var(--emerald)',
+                  }}
+                >
+                  ● {scheduleIssues.length ? `${scheduleIssues.length} to review` : state.workSync?.stale ? 'Check work hours' : 'On Track'}
+                </span>
+                {!beta && boardSource === 'saved' && <SlackNotificationTest />}
+                {!beta && boardSource === 'saved' && state.workSync && <WorkCalendar status={state.workSync} />}
+              </div>
+
+              {/* Member & School Logistics Filter Pills (All / School / Daniela / Warren / Wesley / Lachlan) */}
+              <div
+                className="ceramic-well font-mono"
+                style={{ display: 'flex', gap: 4, padding: 4, borderRadius: 12, fontSize: '0.86rem', flexWrap: 'wrap' }}
+              >
+                {(
+                  [
+                    ['all', 'All'],
+                    ['school', '🎒 School'],
+                    ['daniela', 'Daniela'],
+                    ['warren', 'Warren'],
+                    ['wesley', 'Wesley'],
+                    ['lachlan', 'Lachlan'],
+                  ] as [MemberFilter, string][]
+                ).map(([f, label]) => (
+                  <button
+                    key={f}
+                    onClick={() => setMemberFilter(f)}
+                    style={{
+                      padding: '8px 14px',
+                      borderRadius: 10,
+                      border: 'none',
+                      cursor: 'pointer',
+                      background: memberFilter === f ? 'var(--surface)' : 'transparent',
+                      color: memberFilter === f ? 'var(--text)' : 'var(--muted)',
+                      fontWeight: memberFilter === f ? 700 : 500,
+                    }}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
             </div>
 
-            {/* RIGHT COLUMN: Full Wesley's Chores + Pantry Staging (or Slim Right Rail when Timeline is Expanded) */}
-            {mode === 'bento' ? (
-              <div
-                className="ceramic-card"
-                style={{
-                  padding: 'var(--board-card-padding, 18px 22px)',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  justifyContent: 'space-between',
-                  minHeight: 0,
-                  overflow: 'hidden',
-                }}
-              >
-                <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
-                  {/* Wesley's Chores Header */}
+            {/* Event Rows */}
+            <div
+              style={{
+                flex: 1,
+                minHeight: 0,
+                overflowY: 'auto',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 12,
+                padding: '16px 0 4px',
+              }}
+            >
+              {filteredEvents.length === 0 && (
+                <div
+                  className="ceramic-well"
+                  style={{
+                    padding: '28px 24px',
+                    color: 'var(--muted)',
+                    fontSize: '1rem',
+                    textAlign: 'center',
+                    margin: 'auto 0',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    alignItems: 'center',
+                    gap: 12,
+                  }}
+                >
+                  <div>
+                    {state.events.length === 0
+                      ? 'No events on the schedule today.'
+                      : 'No calendar events match this filter.'}
+                  </div>
+                  {state.events.length > 0 && memberFilter !== 'all' && (
+                    <button
+                      type="button"
+                      className="hw-btn"
+                      onClick={() => setMemberFilter('all')}
+                    >
+                      Show all events
+                    </button>
+                  )}
+                </div>
+              )}
+              {filteredEvents.map((ev) => {
+                const claimable = isClaimableLogistics(ev) && Date.parse(ev.end_time) > now.getTime();
+                const clash = scheduleIssues.find(c => c.eventId === ev.id && c.kind === 'clash');
+                const needsOwner = claimable && ev.assigned_parent === 'unassigned';
+                const isLate = ev.logistics_type === 'late_office';
+                const timeStr = isAllDay(ev.start_time, ev.end_time) ? 'ALL DAY' : fmtEventTime(ev.start_time, eventDate);
+                return (
                   <div
+                    className="phone-wrap"
+                    key={ev.id}
                     style={{
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'space-between',
-                      paddingBottom: 12,
-                      borderBottom: '1px solid var(--border-subtle)',
+                      gap: 16,
+                      padding: '15px 18px',
+                      borderRadius: 16,
+                      background: needsOwner ? 'var(--warm-surface)' : isLate ? 'var(--danger-surface)' : 'var(--surface-tint)',
+                      border: `1.5px solid ${needsOwner ? 'var(--warm-border)' : isLate ? 'var(--terracotta)' : 'var(--border)'}`,
                     }}
                   >
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                      <div
-                        className="ceramic-well"
-                        style={{ width: 38, height: 38, display: 'grid', placeItems: 'center', color: 'var(--cobalt)' }}
-                      >
-                        <span className="material-symbols-outlined" style={{ fontSize: 20 }}>
-                          task_alt
-                        </span>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 16, minWidth: 0 }}>
+                      <div style={{ width: 112, flexShrink: 0 }}>
+                        <div
+                          className="font-mono"
+                          style={{
+                            fontSize: '0.98rem',
+                            fontWeight: 800,
+                            color: needsOwner ? 'var(--warn-text)' : isLate ? 'var(--clay)' : 'var(--text)',
+                          }}
+                        >
+                          {timeStr}
+                        </div>
                       </div>
-                      <h2 style={{ fontSize: '1.22rem', fontWeight: 800 }}>Wesley&apos;s Chores</h2>
-                    </div>
-                    <button
-                      type="button"
-                      className="ceramic-well font-mono"
-                      onClick={() => beta ? showToast('Greenlight is disconnected in Beta.') : launchGreenlightOnCozyla()}
-                      title="Open Greenlight App"
-                      style={{
-                        padding: '6px 14px',
-                        borderRadius: 999,
-                        fontSize: '0.8rem',
-                        fontWeight: 700,
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: 6,
-                        cursor: 'pointer',
-                      }}
-                    >
-                      <span className="material-symbols-outlined" style={{ fontSize: 16, color: 'var(--cobalt)' }}>
-                        credit_card
-                      </span>
-                      Greenlight
-                    </button>
-                  </div>
 
-                  {/* Kid-Friendly Chore Progress Bar */}
-                  <div
-                    className="ceramic-well"
-                    style={{ margin: '12px 0', padding: '14px 16px', borderRadius: 18 }}
-                  >
-                    <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between' }}>
-                      <span style={{ fontSize: '1.08rem', fontWeight: 800 }}>
-                        {doneChores} of {state.chores.length} Done
-                      </span>
-                      <span className="font-mono" style={{ fontSize: '1.25rem', fontWeight: 800, color: 'var(--emerald)' }}>
-                        +${allowanceEarned}
-                      </span>
-                    </div>
-
-                    <div
-                      style={{
-                        width: '100%',
-                        height: 14,
-                        borderRadius: 999,
-                        background: 'var(--border)',
-                        overflow: 'hidden',
-                        marginTop: 10,
-                      }}
-                    >
                       <div
                         style={{
-                          width: `${chorePct}%`,
-                          height: '100%',
-                          borderRadius: 999,
-                          background: 'linear-gradient(90deg, var(--amber), var(--sage))',
-                          transition: 'width 0.35s ease',
+                          width: 3,
+                          height: 32,
+                          borderRadius: 99,
+                          background: needsOwner ? 'var(--amber)' : isLate ? 'var(--terracotta)' : 'var(--sage)',
+                          flexShrink: 0,
                         }}
                       />
-                    </div>
-                  </div>
 
-                  {/* Chore Checklist Rows */}
-                  <div
-                    style={{
-                      flex: 1,
-                      minHeight: 0,
-                      overflowY: 'auto',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      justifyContent: 'space-evenly',
-                      gap: 10,
-                    }}
-                  >
-                    {state.chores.length === 0 && (
-                      <div
-                        className="ceramic-well"
-                        style={{
-                          padding: '18px 20px',
-                          color: 'var(--muted)',
-                          fontSize: '0.96rem',
-                          textAlign: 'center',
-                          margin: 'auto 0',
-                        }}
-                      >
-                        No chores scheduled yet.
-                      </div>
-                    )}
-                    {state.chores.map((c) => (
-                      <div
-                        key={c.id}
-                        onClick={() => act({ type: 'toggle_chore', id: c.id, completed: !c.completed })}
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'space-between',
-                          padding: '16px 18px',
-                          borderRadius: 18,
-                          background: c.completed ? 'var(--surface-tint)' : 'var(--surface)',
-                          border: `1.5px solid ${c.completed ? 'var(--border)' : 'var(--cobalt-border)'}`,
-                          cursor: 'pointer',
-                        }}
-                      >
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
-                          <div
-                            style={{
-                              width: 42,
-                              height: 42,
-                              borderRadius: 12,
-                              background: c.completed ? 'var(--emerald-surface)' : 'var(--cobalt-surface-soft)',
-                              border: `1.5px solid ${c.completed ? 'var(--emerald-border)' : 'var(--cobalt-border)'}`,
-                              color: c.completed ? 'var(--emerald)' : 'var(--cobalt)',
-                              display: 'grid',
-                              placeItems: 'center',
-                              flexShrink: 0,
-                            }}
-                          >
-                            <span className="material-symbols-outlined" style={{ fontSize: 24 }}>
-                              {c.completed ? 'check' : 'check_box_outline_blank'}
-                            </span>
-                          </div>
-                          <div
-                            style={{
-                              fontSize: '1.12rem',
-                              fontWeight: 700,
-                              textDecoration: c.completed ? 'line-through' : 'none',
-                              color: c.completed ? 'var(--text-secondary)' : 'var(--text)',
-                            }}
-                          >
-                            {c.emoji ? `${c.emoji} ` : ''}
-                            {c.chore_title}
-                          </div>
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ fontSize: '1.12rem', fontWeight: 700, lineHeight: 1.25 }}>{ev.title}</div>
+                        <div style={{ fontSize: '0.84rem', color: 'var(--text-secondary)', marginTop: 2 }}>
+                          {isPhoneBlock(ev) ? `Until ${fmtEventTime(ev.end_time, todayISO(new Date(ev.start_time)))} • iPhone` : SOURCE_LABEL[ev.source_calendar]}{needsOwner && ' • Needs an owner'}
                         </div>
-
-                        {(c.reward_cents ?? 0) > 0 && (
-                          <span
-                            className="font-mono"
-                            style={{
-                              padding: '4px 10px',
-                              borderRadius: 8,
-                              background: 'var(--emerald-surface)',
-                              color: 'var(--emerald)',
-                              fontSize: '0.88rem',
-                              fontWeight: 700,
-                              flexShrink: 0,
-                            }}
-                          >
-                            +${((c.reward_cents ?? 0) / 100).toFixed(2)}
-                          </span>
+                        {clash && (
+                          <div style={{ fontSize: '0.92rem', color: 'var(--warn-text)', marginTop: 4 }}>
+                            {clash.message}
+                          </div>
                         )}
                       </div>
-                    ))}
-                  </div>
-                </div>
+                    </div>
 
-                <div style={{ display: 'grid', gap: 4, paddingTop: 12, marginTop: 12, borderTop: '1px solid var(--border-subtle)', flexShrink: 0 }}>
-                  {groceryListLink}
-                  {!beta && (
-                    <details open={!groceryListUrl}>
-                      <summary className="font-mono" style={{ padding: '12px 0', cursor: 'pointer' }}>
-                        Kitchen-only pantry list ({state.groceries.length})
-                      </summary>
-                      {state.groceries.length > 0 && (
-                        <p style={{ maxHeight: 62, overflowY: 'auto', marginBottom: 8 }}>
-                          {state.groceries.map((g) => g.name).join(', ')}
-                        </p>
-                      )}
-                      {allowPantryEntry && <form
-                        style={{ display: 'flex', gap: 8 }}
-                        onSubmit={(e) => {
-                          e.preventDefault();
-                          if (!newGrocery.trim()) return;
-                          act({ type: 'add_grocery', name: newGrocery });
-                          setNewGrocery('');
-                        }}
-                      >
-                        <input
-                          aria-label="Kitchen pantry item"
-                          className="ceramic-well"
-                          style={{ flex: 1, minWidth: 0, padding: '11px 16px', fontSize: '0.94rem' }}
-                          placeholder="Add a pantry item…"
-                          value={newGrocery}
-                          onChange={(e) => setNewGrocery(e.target.value)}
-                        />
-                        <button className="hw-btn" type="submit" style={{ padding: '11px 18px', fontSize: '0.86rem' }}>
-                          + ADD
-                        </button>
-                      </form>}
-                    </details>
-                  )}
-                </div>
-              </div>
-            ) : (
-              /* SLIM GLANCEABLE RIGHT RAIL (Stitch Screen 3 — when Timeline is Expanded) */
-              <aside style={{ display: 'flex', flexDirection: 'column', gap: 12, minHeight: 0 }}>
-                {/* Bento 1: Tonight's Dinner */}
-                <div
-                  className="ceramic-card"
-                  style={{
-                    padding: 14,
-                    flex: 1,
-                    display: 'flex',
-                    flexDirection: 'column',
-                    justifyContent: 'space-between',
-                    background: 'var(--warm-bento-bg)',
-                    borderColor: 'var(--warm-border-soft)',
-                  }}
-                >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <span className="font-mono" style={{ fontSize: '0.68rem', fontWeight: 700, color: 'var(--clay)' }}>
-                      🍲 TONIGHT&apos;S DINNER
-                    </span>
-                    <span
-                      className="font-mono"
-                      style={{
-                        fontSize: '0.64rem',
-                        fontWeight: 700,
-                        background: 'var(--warn-surface)',
-                        border: '1px solid var(--warn-border)',
-                        color: 'var(--amber)',
-                        padding: '2px 6px',
-                        borderRadius: 6,
-                      }}
-                    >
-                      6:30 PM
-                    </span>
+                    {/* Claim / Assign Pickup Buttons — reserved ONLY for Family Calendar items (like school dropoffs/pickups) */}
+                    {claimable && (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+                        {PARENTS.map((p) => (
+                          <button
+                            key={p}
+                            className={`hw-btn ${ev.assigned_parent === p ? 'terracotta' : ''}`}
+                            style={{ padding: '9px 15px', fontSize: '0.85rem' }}
+                            onClick={async () => {
+                              const parent = ev.assigned_parent === p ? 'unassigned' : p;
+                              if (!await act({ type: 'assign_logistics', id: ev.id, parent })) return;
+                              showToast(parent === 'unassigned' ? `Unclaimed ${ev.title}` : `${NAMES[parent]} claimed ${ev.title}`);
+                            }}
+                          >
+                            {ev.assigned_parent === p ? `✓ ${NAMES[p]}` : NAMES[p]}
+                          </button>
+                        ))}
+                      </div>
+                    )}
                   </div>
-                  <div>
-                    <div style={{ fontSize: '0.92rem', fontWeight: 800, color: 'var(--text)' }}>
-                      {d.recipe_name || dinnerLabel}
-                    </div>
-                    <div style={{ fontSize: '0.74rem', color: 'var(--text-secondary)', marginTop: 2 }}>
-                      {d.recipe_name && <span>{dinnerLabel} • </span>}{state.backlog.length} kits in fridge backlog
-                    </div>
-                  </div>
-                  <button className="hw-btn" style={{ width: '100%', justifyContent: 'space-between' }} onClick={() => setMode('dinner')}>
-                    <span>EXPAND DINNER</span>
-                    <span className="material-symbols-outlined" style={{ fontSize: 15 }}>
-                      chevron_left
-                    </span>
-                  </button>
-                </div>
-
-                {/* Bento 2: Wesley's Chores */}
-                <div
-                  className="ceramic-card"
-                  style={{
-                    padding: 14,
-                    flex: 1,
-                    display: 'flex',
-                    flexDirection: 'column',
-                    justifyContent: 'space-between',
-                  }}
-                >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <span className="font-mono" style={{ fontSize: '0.68rem', fontWeight: 700, color: 'var(--cobalt)' }}>
-                      ✓ WESLEY&apos;S CHORES
-                    </span>
-                    <span
-                      className="font-mono"
-                      style={{ fontSize: '0.64rem', fontWeight: 700, background: 'var(--emerald-surface)', color: 'var(--emerald)', padding: '2px 6px', borderRadius: 6 }}
-                    >
-                      {chorePct}% Done
-                    </span>
-                  </div>
-                  <div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
-                      <span className="font-mono" style={{ fontSize: '0.64rem', color: 'var(--muted)' }}>
-                        EARNED / ALLOWANCE
-                      </span>
-                      <span className="font-mono" style={{ fontSize: '1.05rem', fontWeight: 800 }}>
-                        ${allowanceEarned}
-                      </span>
-                    </div>
-                    <div style={{ height: 6, borderRadius: 99, background: 'var(--border)', overflow: 'hidden', margin: '6px 0' }}>
-                      <div style={{ width: `${chorePct}%`, height: '100%', background: 'var(--cobalt)' }} />
-                    </div>
-                    <div className="font-mono" style={{ fontSize: '0.66rem', color: 'var(--emerald)', fontWeight: 700 }}>
-                      {doneChores} of {state.chores.length} Completed
-                    </div>
-                  </div>
-                  <button className="hw-btn" style={{ width: '100%', justifyContent: 'space-between' }} onClick={() => setMode('bento')}>
-                    <span>EXPAND CHORES</span>
-                    <span className="material-symbols-outlined" style={{ fontSize: 15 }}>
-                      chevron_left
-                    </span>
-                  </button>
-                </div>
-
-                {/* Bento 3: Pantry & Groceries */}
-                <div
-                  className="ceramic-card"
-                  style={{
-                    padding: 14,
-                    flex: 1,
-                    display: 'flex',
-                    flexDirection: 'column',
-                    justifyContent: 'space-between',
-                  }}
-                >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <span className="font-mono" style={{ fontSize: '0.68rem', fontWeight: 700, color: 'var(--emerald)' }}>
-                      🛍️ PANTRY &amp; GROCERIES
-                    </span>
-                    <span
-                      className="font-mono"
-                      style={{ fontSize: '0.62rem', fontWeight: 700, background: 'var(--danger-surface)', color: 'var(--danger-text)', padding: '2px 6px', borderRadius: 6 }}
-                    >
-                      SAT GATE
-                    </span>
-                  </div>
-                  <div>
-                    <div style={{ fontSize: '0.88rem', fontWeight: 800 }}>
-                      {state.groceries.length} household items + {state.backlog.length} kits
-                    </div>
-                    <div className="font-mono" style={{ fontSize: '0.66rem', color: 'var(--clay)', marginTop: 3 }}>
-                      {pendingOrders.length ? 'Saturday proposal awaiting approval' : 'Fridge backlog synced'}
-                    </div>
-                  </div>
-                  <button className="hw-btn" style={{ width: '100%', justifyContent: 'space-between' }} onClick={() => setMode('bento')}>
-                    <span>EXPAND PANTRY</span>
-                    <span className="material-symbols-outlined" style={{ fontSize: 15 }}>
-                      chevron_left
-                    </span>
-                  </button>
-                </div>
-              </aside>
-            )}
-          </div>
+                );
+              })}
+            </div>
+          </section>
         )}
 
         </div>
@@ -5011,15 +4443,15 @@ export function KioskBoard({ initial, initialDemo = false, initialWeather, betaU
             </button>
 
             <button
-              className={`dock-tab dock-view ${mode === 'bento' || mode === 'timeline' ? 'active' : ''}`}
-              aria-current={mode === 'bento' || mode === 'timeline' ? 'page' : undefined}
-              onClick={() => openDockView('bento')}
+              className={`dock-tab dock-view ${mode === 'schedule' ? 'active' : ''}`}
+              aria-current={mode === 'schedule' ? 'page' : undefined}
+              onClick={() => openDockView('schedule')}
             >
-              <span aria-hidden="true" className="material-symbols-outlined" style={{ fontSize: 20, color: mode === 'bento' || mode === 'timeline' ? '#fff' : 'var(--cobalt)' }}>
-                checklist
+              <span aria-hidden="true" className="material-symbols-outlined" style={{ fontSize: 20, color: mode === 'schedule' ? '#fff' : 'var(--cobalt)' }}>
+                calendar_month
               </span>
-              <span className="dock-wide-label">Chores &amp; Schedule ({doneChores}/{state.chores.length})</span>
-              <span className="dock-phone-label">Family</span>
+              <span className="dock-wide-label">Schedule</span>
+              <span className="dock-phone-label">Schedule</span>
             </button>
 
             <button

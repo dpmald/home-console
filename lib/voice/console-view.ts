@@ -1,10 +1,11 @@
-export type ViewMode = 'ambient' | 'dinner' | 'bento' | 'timeline';
+export type ViewMode = 'ambient' | 'dinner' | 'schedule';
 export type MemberFilter = 'all' | 'school' | 'daniela' | 'warren' | 'wesley' | 'lachlan';
 export type BoardSource = 'saved' | 'demo' | 'unconfirmed';
 
 export function readViewRequest(args: Record<string, unknown>, currentFilter: MemberFilter) {
-  const { view, member = currentFilter } = args;
-  if (view !== 'ambient' && view !== 'dinner' && view !== 'bento' && view !== 'timeline') {
+  const { view: rawView, member = currentFilter } = args;
+  const view = rawView === 'bento' || rawView === 'timeline' ? 'schedule' : rawView;
+  if (view !== 'ambient' && view !== 'dinner' && view !== 'schedule') {
     throw new Error('Choose a kitchen view.');
   }
   if (member !== 'all' && member !== 'school' && member !== 'daniela' && member !== 'warren' && member !== 'wesley' && member !== 'lachlan') {
