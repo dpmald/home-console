@@ -88,6 +88,7 @@ class WakeCapture extends AudioWorkletProcessor {
     if (this.read >= this.written) {
       this.mode = 'live';
       this.history = null;
+      this.port.postMessage({ type: 'drained' });
     }
   }
 
