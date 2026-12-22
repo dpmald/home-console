@@ -33,6 +33,8 @@ test('one-breath Hey Kitchen audio, follow-ups and transient disconnect use the 
       return result;
     };
     const microphones = [];
+    const micConstraints = [];
+    const overlapOnOpen = [];
     const messages = [];
     let clientPeer;
     const NativePeer = window.RTCPeerConnection;
@@ -42,7 +44,11 @@ test('one-breath Hey Kitchen audio, follow-ups and transient disconnect use the 
         clientPeer = this;
       }
     };
-    navigator.mediaDevices.getUserMedia = async () => {
+    navigator.mediaDevices.getUserMedia = async constraints => {
+      // Chromium Android only updates MODE_IN_COMMUNICATION when zero input
+      // streams are open, so previous mic tracks must be ended before reopening.
+      overlapOnOpen.push(tracks.some(track => track.readyState === 'live'));
+      micConstraints.push(constraints?.audio ?? null);
       await audio.resume();
       const dest = audio.createMediaStreamDestination();
       microphones.push(dest);
@@ -50,7 +56,7 @@ test('one-breath Hey Kitchen audio, follow-ups and transient disconnect use the 
       return dest.stream;
     };
     window.voiceFixture = {
-      tracks, messages, microphones, peers: [], audio, channel: null,
+      tracks, messages, microphones, micConstraints, overlapOnOpen, peers: [], audio, channel: null,
       createProviderPeer: () => new NativePeer(),
       replyReceiver: () => clientPeer.getReceivers().find(receiver => receiver.track.kind === 'audio'),
       setConnectionState(state) {
@@ -197,6 +203,15 @@ test('one-breath Hey Kitchen audio, follow-ups and transient disconnect use the 
   await provider({ type: 'input_audio_buffer.speech_stopped' });
   await provider({ type: 'output_audio_buffer.started' });
   await dialog.getByRole('heading', { name: 'Speaking' }).waitFor();
+  // After the opening wake turn drains and finishes, the raw standby mic closes
+  // before the echo-cancelled conversation mic opens.
+  await page.waitForFunction(() => window.voiceFixture.tracks.length === 2);
+  assert.deepEqual(await page.evaluate(() => window.voiceFixture.tracks.map(t => t.readyState)), ['ended', 'live']);
+  assert.deepEqual(await page.evaluate(() => window.voiceFixture.overlapOnOpen), [false, false]);
+  assert.deepEqual(await page.evaluate(() => window.voiceFixture.micConstraints), [
+    { channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+    { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+  ]);
   await page.evaluate(() => { window.voiceFixture.replyLevel.gain.value = 1; });
   const diagnostics = dialog.locator('details').filter({ hasText: 'Voice diagnostics' });
   await diagnostics.locator('summary').click();
@@ -232,7 +247,11 @@ test('one-breath Hey Kitchen audio, follow-ups and transient disconnect use the 
   await dialog.waitFor({ state: 'hidden' });
   assert.equal(await page.evaluate(() => [...document.querySelectorAll('audio')].some(el => el.srcObject)), false);
   await dock.getByRole('button', { name: 'Hey Kitchen on' }).waitFor();
-  assert.deepEqual(await page.evaluate(() => window.voiceFixture.tracks.map(t => t.readyState)), ['ended', 'live']);
+  assert.deepEqual(await page.evaluate(() => window.voiceFixture.tracks.map(t => t.readyState)), ['ended', 'ended', 'live']);
+  assert.deepEqual(await page.evaluate(() => window.voiceFixture.overlapOnOpen), [false, false, false]);
+  assert.deepEqual(await page.evaluate(() => window.voiceFixture.micConstraints[2]), {
+    channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: false,
+  });
 
   await launcher.click();
   await wake.click();
@@ -261,7 +280,7 @@ test('one-breath Hey Kitchen audio, follow-ups and transient disconnect use the 
   await page.waitForFunction(() => [...document.querySelectorAll('audio')].some(audio => audio.srcObject && audio.muted));
   await volume.press('ArrowRight');
   await volume.press('ArrowRight');
-  assert.equal(await page.evaluate(() => window.voiceFixture.tracks.length), 2);
+  assert.equal(await page.evaluate(() => window.voiceFixture.tracks.length), 3);
   await page.setViewportSize({ width: 390, height: 844 });
   const panel = await dialog.boundingBox();
   assert.ok(panel.x >= 0 && panel.x + panel.width <= 390 && panel.y >= 0 && panel.y + panel.height <= 844);

@@ -7,10 +7,23 @@ const MAX_PENDING_BATCHES = 16;
 export interface WakeHandoff {
   stream: MediaStream;
   failure: AbortSignal;
+  drained: Promise<void>;
   detectedAt: number;
   startSending: () => void;
   close: () => void;
 }
+
+/**
+ * Keep all hardware voice-processing effects disabled during standby so
+ * Chromium on Android (`AudioParameters::NO_EFFECTS`) stays in `MODE_NORMAL`
+ * (Media volume) instead of locking the device in `MODE_IN_COMMUNICATION`.
+ */
+export const STANDBY_MIC_CONSTRAINTS: MediaTrackConstraints = {
+  channelCount: 1,
+  echoCancellation: false,
+  noiseSuppression: false,
+  autoGainControl: false,
+};
 
 async function loadModelAsset(filename: string, signal: AbortSignal) {
   const response = await fetch(`/voice-wake/${filename}`, { signal, cache: 'force-cache' });
@@ -52,10 +65,13 @@ export async function startWakeListener(
   let source: MediaStreamAudioSourceNode | undefined;
   let capture: AudioWorkletNode | undefined;
   let resumeDeadline: ReturnType<typeof setTimeout> | undefined;
+  let markDrained: (() => void) | undefined;
+  const drained = new Promise<void>(resolve => { markDrained = resolve; });
   const stop = () => {
     if (lifetime.signal.aborted) return;
     lifetime.abort();
     detectorLifetime.abort();
+    markDrained = undefined;
     signal.removeEventListener('abort', stopStandby);
     clearTimeout(resumeDeadline);
     stream?.getTracks().forEach((track) => track.stop());
@@ -78,9 +94,7 @@ export async function startWakeListener(
   // getUserMedia has no abort option. Release a subsequently granted track even
   // if the user disabled listening while the browser permission sheet was open.
   const openMicrophone = async () => {
-    const mic = await navigator.mediaDevices.getUserMedia({
-      audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-    });
+    const mic = await navigator.mediaDevices.getUserMedia({ audio: STANDBY_MIC_CONSTRAINTS });
     if (lifetime.signal.aborted) {
       mic.getTracks().forEach((track) => track.stop());
       lifetime.signal.throwIfAborted();
@@ -100,7 +114,7 @@ export async function startWakeListener(
       lifetime.signal.addEventListener('abort', () => reject(lifetime.signal.reason), { once: true });
     });
     const setup = Promise.all([
-      openMicrophone(), loadDetector(detectorLifetime.signal), context.audioWorklet.addModule('/voice-wake/capture.js?v=2'), resume,
+      openMicrophone(), loadDetector(detectorLifetime.signal), context.audioWorklet.addModule('/voice-wake/capture.js?v=3'), resume,
     ]);
     const [mic, detector] = await Promise.race([setup, cancelled]);
     lifetime.signal.throwIfAborted();
@@ -142,7 +156,7 @@ export async function startWakeListener(
         detectorLifetime.abort();
         signal.removeEventListener('abort', stopStandby);
         try {
-          onWake({ stream: outgoing.stream, failure: failure.signal, detectedAt,
+          onWake({ stream: outgoing.stream, failure: failure.signal, drained, detectedAt,
             startSending: () => node.port.postMessage({ type: 'send' }), close: stop });
         } catch (error) {
           stop();
@@ -154,10 +168,16 @@ export async function startWakeListener(
         pendingFrames--;
       }
     };
-    capture.port.onmessage = (event: MessageEvent<Float32Array | { error: string }>) => {
+    capture.port.onmessage = (event: MessageEvent<Float32Array | { error?: string; type?: string }>) => {
       if (lifetime.signal.aborted) return;
-      if (!(event.data instanceof Float32Array)) fail(event.data.error);
-      else if (!transferred) void listen(event.data);
+      if (event.data instanceof Float32Array) {
+        if (!transferred) void listen(event.data);
+      } else if (event.data?.type === 'drained') {
+        markDrained?.();
+        markDrained = undefined;
+      } else if (typeof event.data?.error === 'string') {
+        fail(event.data.error);
+      }
     };
     capture.onprocessorerror = () => fail('Audio capture stopped. Tap to try again.');
     mic.getAudioTracks().forEach((track) => {

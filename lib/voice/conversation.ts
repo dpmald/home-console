@@ -23,6 +23,12 @@ const DISCONNECTED = 'Voice disconnected. Check the screen before retrying a cha
 const DISCONNECT_GRACE_MS = 5000;
 const REPLY_BUFFER_TARGET_MS = 120;
 
+export const CONVERSATION_MIC_CONSTRAINTS: MediaTrackConstraints = {
+  echoCancellation: true,
+  noiseSuppression: true,
+  autoGainControl: true,
+};
+
 /** Request a playout cushion for late packets and report the browser's accepted target. */
 export function configureReplyBuffer(receiver: { jitterBufferTarget?: number | null }): number | null {
   if (!('jitterBufferTarget' in receiver)) return null;
@@ -52,6 +58,10 @@ export function createConversation(
   let channel: RTCDataChannel | undefined;
   let mic: MediaStream | undefined;
   let wakeInput: WakeHandoff | undefined;
+  let wakeDrained = false;
+  let wantsWakeMicUpgrade = false;
+  let wakeMicUpgrading = false;
+  let wakeCaptureFailed: (() => void) | undefined;
   let sender: RTCRtpSender | undefined;
   let micPending = false;
   let deadline: ReturnType<typeof setTimeout> | undefined;
@@ -94,6 +104,8 @@ export function createConversation(
     clearTimeout(deadline);
     clearTimeout(disconnectDeadline);
     wakeInput?.close();
+    wakeInput = undefined;
+    wakeCaptureFailed = undefined;
     mic?.getTracks().forEach(track => track.stop());
     channel?.close();
     peer?.close();
@@ -139,13 +151,11 @@ export function createConversation(
   }
 
   async function enableMicrophone() {
-    if (mic || micPending || signal.aborted) return;
+    if (mic || micPending || signal.aborted || ending) return;
     micPending = true;
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-      });
-      if (signal.aborted) {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: CONVERSATION_MIC_CONSTRAINTS });
+      if (signal.aborted || ending) {
         stream.getTracks().forEach(track => track.stop());
         return;
       }
@@ -160,10 +170,40 @@ export function createConversation(
         mic = undefined;
         throw error;
       }
-      if (!signal.aborted && channel?.readyState === 'open') callbacks.onStatus('listening');
+      if (!signal.aborted && channel?.readyState === 'open' && !playing) callbacks.onStatus('listening');
     } finally {
       micPending = false;
     }
+  }
+
+  async function upgradeWakeMicrophone() {
+    if (!wakeInput || !wakeDrained || wakeMicUpgrading || signal.aborted || ending) return;
+    wakeMicUpgrading = true;
+    const handoff = wakeInput;
+    wakeInput = undefined;
+    if (wakeCaptureFailed) {
+      handoff.failure.removeEventListener('abort', wakeCaptureFailed);
+      wakeCaptureFailed = undefined;
+    }
+    // Release the raw standby input stream BEFORE opening the echo-cancelled
+    // conversation mic so Android's AudioManagerAndroid sees zero open inputs
+    // and enables hardware echo cancellation only for the active conversation.
+    handoff.close();
+    mic = undefined;
+    try {
+      await enableMicrophone();
+      recoverPlayback();
+    } catch {
+      if (!signal.aborted && !ending) end('Microphone disconnected. Reconnect it and tap Talk.');
+    } finally {
+      wakeMicUpgrading = false;
+    }
+  }
+
+  function maybeUpgradeWakeMicrophone() {
+    if (!wakeInput || wakeMicUpgrading || signal.aborted || ending) return;
+    wantsWakeMicUpgrade = true;
+    if (wakeDrained) void upgradeWakeMicrophone();
   }
 
   async function execute(call: Record<string, unknown>) {
@@ -232,8 +272,10 @@ export function createConversation(
     switch (msg.type) {
       case 'response.created':
         responseActive = true;
+        maybeUpgradeWakeMicrophone();
         break;
       case 'output_audio_buffer.started':
+        maybeUpgradeWakeMicrophone();
         // A previous resume may have been blocked while the device was busy.
         recoverPlayback();
         playing = true;
@@ -241,15 +283,16 @@ export function createConversation(
         break;
       case 'input_audio_buffer.speech_started':
         hearingSpeech = true;
-        callbacks.onStatus(mic ? 'listening' : 'typing');
+        callbacks.onStatus(mic || micPending || wakeMicUpgrading ? 'listening' : 'typing');
         break;
       case 'output_audio_buffer.cleared':
       case 'output_audio_buffer.stopped':
         playing = false;
-        callbacks.onStatus(mic ? 'listening' : 'typing');
+        callbacks.onStatus(mic || micPending || wakeMicUpgrading ? 'listening' : 'typing');
         break;
       case 'input_audio_buffer.speech_stopped':
         hearingSpeech = false;
+        maybeUpgradeWakeMicrophone();
         break;
       case 'response.output_audio_transcript.done':
       case 'response.output_text.done': {
@@ -296,9 +339,14 @@ export function createConversation(
     wakeInput = handoff;
     try {
       if (handoff) {
-        const captureFailed = () => end(handoff.failure.reason?.message || 'Microphone disconnected. Tap Talk to retry.');
-        if (handoff.failure.aborted) { captureFailed(); return; }
-        handoff.failure.addEventListener('abort', captureFailed, { once: true, signal });
+        wakeCaptureFailed = () => end(handoff.failure.reason?.message || 'Microphone disconnected. Tap Talk to retry.');
+        if (handoff.failure.aborted) { wakeCaptureFailed(); return; }
+        handoff.failure.addEventListener('abort', wakeCaptureFailed, { once: true, signal });
+        void handoff.drained.then(() => {
+          if (signal.aborted || wakeInput !== handoff) return;
+          wakeDrained = true;
+          if (wantsWakeMicUpgrade) void upgradeWakeMicrophone();
+        });
       }
       deadline = setTimeout(() => end('Voice took too long to connect. Tap Talk to retry.'), 30_000);
       peer = new RTCPeerConnection();
